@@ -5,7 +5,7 @@
 ## Now
 
 - [x] Documentation: `PROJECT_CONTEXT.md`, `PROJECT_PROGRESS.md`, `PROMPTS.md`, `README.md`, `DESIGN.md`, `.cursor/rules/project.mdc`
-- [ ] Initial Next.js setup: App Router, TypeScript, Tailwind, shadcn/ui, Lucide React, Recharts. No product features in this step.
+- [x] Initial Next.js setup: App Router, TypeScript, Tailwind, shadcn/ui, Lucide React, Recharts. No product features in this step.
 
 ## Later
 
