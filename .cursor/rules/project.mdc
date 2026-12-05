@@ -1,0 +1,24 @@
+---
+description: PulseHR constraints — roles, history, attendance, face data, design docs
+alwaysApply: true
+---
+
+# PulseHR
+
+Canonical docs: `PROJECT_CONTEXT.md` (product), `PROJECT_PROGRESS.md` (current task), `DESIGN.md` (UI). Do the first open progress task only. When it is done, mark it `[x]`. Do not copy these docs into new files.
+
+## Rules
+
+- Admin: employees, roles, system permissions. HR Manager: employees inside assigned permissions. Employee: self only.
+- Deactivate records. Keep attendance, leave, and payroll history.
+- Attendance success UI only after the server confirms the write.
+- Face check-in: consent, camera only for that attempt, no raw video retention, no biometrics in logs or analytics, PIN fallback always available.
+- Server enforces auth. Follow `DESIGN.md` (navy `#0B1F3A`, emerald `#059669`).
+
+## Example
+
+```ts
+const { error } = await supabase.from("attendance").insert(row);
+if (error) showError(error.message);
+else showSuccess("Attendance recorded");
+```

@@ -1,0 +1,20 @@
+# Progress
+
+`[ ]` todo · `[-]` doing · `[x]` done. Do the first open item only.
+
+## Now
+
+- [x] Documentation: `PROJECT_CONTEXT.md`, `PROJECT_PROGRESS.md`, `PROMPTS.md`, `README.md`, `DESIGN.md`, `.cursor/rules/project.mdc`
+- [ ] Initial Next.js setup: App Router, TypeScript, Tailwind, shadcn/ui, Lucide React, Recharts. No product features in this step.
+
+## Later
+
+- [ ] Supabase Auth, PostgreSQL, and server-side role checks
+- [ ] Admin, HR Manager, Employee access
+- [ ] Employees: create and edit, deactivate, keep history
+- [ ] Check-in: face verification, PIN fallback, success only after server confirm
+- [ ] Attendance management
+- [ ] Holiday calendar and absence exclusion
+- [ ] Leave
+- [ ] Payroll and salary
+- [ ] Reports, analytics, settings
