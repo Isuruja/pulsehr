@@ -16,12 +16,6 @@ const moduleMeta: Record<
   string,
   { title: string; description: string; summary: string }
 > = {
-  holidays: {
-    title: "Holidays",
-    description: "Sri Lankan public holidays, Poya days, and company calendars.",
-    summary:
-      "Holiday management and automatic absence exclusion will be connected in the upcoming module step.",
-  },
   leave: {
     title: "Leave",
     description: "Leave balances, requests, and approval workflows.",

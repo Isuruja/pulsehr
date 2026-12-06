@@ -10,6 +10,7 @@
 - [x] Login page UI: responsive `/login` screen with email/password fields, show/hide password toggle, remember me, forgot password feedback, and mock login action.
 - [x] Employee Management UI: `/employees` directory with search, department/role/status filters, add/edit forms, profile view, and activate/deactivate actions (mock data, no Supabase/Auth yet).
 - [x] Attendance Management UI: `/attendance` workspace with consent-first webcam check-in/check-out, PIN fallback, daily attendance table, attendance history, status indicators, and date/employee filters (mock data, no real face recognition or Supabase/Auth yet).
+- [x] Holiday Calendar UI: `/holidays` workspace with responsive monthly calendar, Sri Lankan public holidays, Poya days, festivals, company holidays, year selection, category/search filters, add/edit holiday forms, and activate/deactivate actions (mock data, no Supabase/Auth yet).
 
 ## Later
 
