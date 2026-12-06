@@ -154,3 +154,17 @@
 .nav-sheet::backdrop {
   background: rgb(7 21 37 / 0.6);
 }
+
+.modal-dialog {
+  margin: auto;
+  max-height: calc(100dvh - 2rem);
+  width: calc(100% - 2rem);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.modal-dialog::backdrop {
+  background: rgb(7 21 37 / 0.55);
+}

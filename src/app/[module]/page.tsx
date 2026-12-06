@@ -16,12 +16,6 @@ const moduleMeta: Record<
   string,
   { title: string; description: string; summary: string }
 > = {
-  employees: {
-    title: "Employees",
-    description: "Employee directory, roles, and deactivation-safe records.",
-    summary:
-      "Employee creation, editing, and history preservation will be connected in the upcoming module step.",
-  },
   attendance: {
     title: "Attendance",
     description: "Daily check-in logs, face verification, and PIN fallback.",
