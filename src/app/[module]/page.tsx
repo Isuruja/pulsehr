@@ -16,12 +16,6 @@ const moduleMeta: Record<
   string,
   { title: string; description: string; summary: string }
 > = {
-  leave: {
-    title: "Leave",
-    description: "Leave balances, requests, and approval workflows.",
-    summary:
-      "Leave requests and approval rules will be connected in the upcoming module step.",
-  },
   payroll: {
     title: "Payroll",
     description: "Salary runs, deductions, and historical pay records.",
