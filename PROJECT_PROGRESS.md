@@ -14,6 +14,7 @@
 - [x] Leave Management UI: `/leave` workspace with role-appropriate UI for Admin, HR Manager, and Employee, leave balance display, leave request form (leave type selection, start/end dates with Sri Lankan holiday exclusion), pending requests with approve/reject/withdraw actions, employee leave history, and team leave balances (mock data, no Supabase/Auth yet).
 - [x] Payroll Management UI: `/payroll` workspace with monthly payroll overview, employee salary table, basic salary, allowances and deductions, attendance-based adjustments, gross and net salary, payslip preview, and payroll history (mock data, no real salary calculations or Supabase/Auth yet).
 - [x] Reports & Analytics UI: `/reports` workspace with attendance, employee, leave, and payroll reports, monthly statistics, Recharts visualizations, date range and department filters, and report export interface with CSV download and export history (mock data, no Supabase/Auth yet).
+- [x] Settings UI: `/settings` workspace with role-appropriate sections for Admin, HR Manager, and Employee covering company information, profile settings, user and role settings, attendance settings, work schedules, holiday settings, payroll configuration, and notification preferences (mock data, no backend yet).
 
 ## Later
 
