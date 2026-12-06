@@ -17,6 +17,7 @@
   --color-emerald: #059669;
   --color-emerald-hover: #047857;
   --color-danger: #b91c1c;
+  --shadow-card: 0 1px 2px rgb(7 21 37 / 0.06), 0 8px 24px rgb(7 21 37 / 0.04);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -136,4 +137,20 @@
   html {
     @apply font-sans;
   }
+}
+
+/* Native dialog UA styles fight utility classes. The mobile nav sheet needs a full-viewport panel. */
+.nav-sheet {
+  margin: 0;
+  height: 100%;
+  max-height: none;
+  width: 100%;
+  max-width: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.nav-sheet::backdrop {
+  background: rgb(7 21 37 / 0.6);
 }

@@ -1,21 +1,41 @@
-import { SetupSampleChart } from "@/components/setup-sample-chart";
-import { Button } from "@/components/ui/button";
-import { Building2 } from "lucide-react";
+import Link from "next/link"
+import { Plus } from "lucide-react"
+import { AppShell } from "@/components/shell/app-shell"
+import { PageHeader } from "@/components/shell/page-header"
+import { buttonVariants } from "@/components/ui/button"
+import { KpiCards } from "@/components/dashboard/kpi-cards"
+import { AttendanceChart } from "@/components/dashboard/attendance-chart"
+import { QuickActionsPanel } from "@/components/dashboard/quick-actions"
+import { RecentAttendanceTable } from "@/components/dashboard/recent-attendance-table"
 
 export default function Home() {
   return (
-    <main className="flex flex-1 items-center justify-center p-6">
-      <section className="w-full max-w-lg rounded-lg border border-line bg-surface p-8 shadow-sm">
-        <Building2 className="size-5 text-emerald" aria-hidden />
-        <h1 className="mt-4 text-2xl font-semibold text-navy-900">PulseHR</h1>
-        <p className="mt-2 text-sm font-medium text-muted-ink">
-          The application shell is ready. Product modules are not built yet.
-        </p>
-        <Button className="mt-6" type="button">
-          Sample primary button
-        </Button>
-        <SetupSampleChart />
-      </section>
-    </main>
-  );
+    <AppShell>
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+        <PageHeader
+          title="Dashboard"
+          description="Daily workforce attendance, exceptions, and HR quick actions."
+          action={
+            <Link href="/employees" className={buttonVariants()}>
+              <Plus />
+              Add Employee
+            </Link>
+          }
+        />
+
+        <KpiCards />
+
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+          <div className="xl:col-span-2">
+            <AttendanceChart />
+          </div>
+          <div className="xl:col-span-1">
+            <QuickActionsPanel />
+          </div>
+        </div>
+
+        <RecentAttendanceTable />
+      </div>
+    </AppShell>
+  )
 }
