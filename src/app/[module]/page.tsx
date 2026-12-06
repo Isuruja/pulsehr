@@ -16,18 +16,6 @@ const moduleMeta: Record<
   string,
   { title: string; description: string; summary: string }
 > = {
-  payroll: {
-    title: "Payroll",
-    description: "Salary runs, deductions, and historical pay records.",
-    summary:
-      "Payroll processing and history retention will be connected in the upcoming module step.",
-  },
-  reports: {
-    title: "Reports",
-    description: "Attendance trends, leave summaries, and workforce exports.",
-    summary:
-      "Workforce analytics and exportable reports will be connected in the upcoming module step.",
-  },
   settings: {
     title: "Settings",
     description: "Organization preferences, permissions, and check-in rules.",
