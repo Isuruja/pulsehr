@@ -16,12 +16,6 @@ const moduleMeta: Record<
   string,
   { title: string; description: string; summary: string }
 > = {
-  attendance: {
-    title: "Attendance",
-    description: "Daily check-in logs, face verification, and PIN fallback.",
-    summary:
-      "Attendance review and consent-first check-in workflows will be connected in the upcoming module step.",
-  },
   holidays: {
     title: "Holidays",
     description: "Sri Lankan public holidays, Poya days, and company calendars.",

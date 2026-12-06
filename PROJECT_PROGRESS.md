@@ -9,6 +9,7 @@
 - [x] Main dashboard UI: responsive sidebar and top bar, KPI cards, attendance overview chart, recent attendance table, and quick actions (mock data, no Supabase/Auth yet).
 - [x] Login page UI: responsive `/login` screen with email/password fields, show/hide password toggle, remember me, forgot password feedback, and mock login action.
 - [x] Employee Management UI: `/employees` directory with search, department/role/status filters, add/edit forms, profile view, and activate/deactivate actions (mock data, no Supabase/Auth yet).
+- [x] Attendance Management UI: `/attendance` workspace with consent-first webcam check-in/check-out, PIN fallback, daily attendance table, attendance history, status indicators, and date/employee filters (mock data, no real face recognition or Supabase/Auth yet).
 
 ## Later
 
