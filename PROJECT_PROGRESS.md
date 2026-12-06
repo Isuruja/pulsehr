@@ -12,6 +12,7 @@
 - [x] Attendance Management UI: `/attendance` workspace with consent-first webcam check-in/check-out, PIN fallback, daily attendance table, attendance history, status indicators, and date/employee filters (mock data, no real face recognition or Supabase/Auth yet).
 - [x] Holiday Calendar UI: `/holidays` workspace with responsive monthly calendar, Sri Lankan public holidays, Poya days, festivals, company holidays, year selection, category/search filters, add/edit holiday forms, and activate/deactivate actions (mock data, no Supabase/Auth yet).
 - [x] Leave Management UI: `/leave` workspace with role-appropriate UI for Admin, HR Manager, and Employee, leave balance display, leave request form (leave type selection, start/end dates with Sri Lankan holiday exclusion), pending requests with approve/reject/withdraw actions, employee leave history, and team leave balances (mock data, no Supabase/Auth yet).
+- [x] Payroll Management UI: `/payroll` workspace with monthly payroll overview, employee salary table, basic salary, allowances and deductions, attendance-based adjustments, gross and net salary, payslip preview, and payroll history (mock data, no real salary calculations or Supabase/Auth yet).
 
 ## Later
 
