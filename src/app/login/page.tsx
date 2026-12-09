@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { Activity, CalendarCheck, CalendarDays, ShieldCheck } from "lucide-react"
@@ -26,12 +27,25 @@ const highlights = [
   },
 ] as const
 
-export default function LoginPage() {
+async function LoginFormWithParams({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string; error?: string }>
+}) {
+  const params = await searchParams
+  return <LoginForm nextPath={params.next} initialError={params.error} />
+}
+
+export default function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string; error?: string }>
+}) {
   return (
     <div className="grid min-h-screen grid-cols-1 bg-canvas lg:grid-cols-2">
       <aside className="hidden flex-col justify-between bg-navy-950 p-10 text-white lg:flex">
         <Link
-          href="/"
+          href="/login"
           className="inline-flex w-fit items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
         >
           <span className="flex size-9 items-center justify-center rounded-lg bg-white/10">
@@ -92,7 +106,7 @@ export default function LoginPage() {
         <div className="flex w-full max-w-md flex-col gap-6">
           <div className="flex items-center justify-between lg:hidden">
             <Link
-              href="/"
+              href="/login"
               className="inline-flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
             >
               <span className="flex size-8 items-center justify-center rounded-lg bg-navy-950">
@@ -109,16 +123,13 @@ export default function LoginPage() {
             </Link>
           </div>
 
-          <LoginForm />
+          <Suspense fallback={<LoginForm />}>
+            <LoginFormWithParams searchParams={searchParams} />
+          </Suspense>
 
           <p className="text-center text-xs text-muted-foreground">
-            Need to return without signing in?{" "}
-            <Link
-              href="/"
-              className="font-medium text-emerald hover:text-emerald-hover focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
-            >
-              Back to dashboard preview
-            </Link>
+            Need account access? Contact your HR Administrator to provision your
+            work credentials.
           </p>
         </div>
       </main>

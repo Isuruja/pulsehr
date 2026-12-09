@@ -1,11 +1,17 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import Link from "next/link"
-import { Activity, Bell, Check, ChevronDown, Menu, Settings, User } from "lucide-react"
+import { Activity, Bell, Check, ChevronDown, LogOut, Menu, Settings, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "cn"
+import {
+  canAccessRoute,
+  getDefaultRouteForRole,
+  type AuthenticatedUser,
+} from "@/lib/auth/roles"
+import { logoutAction } from "@/app/actions/auth"
 
 interface NotificationItem {
   id: string
@@ -39,18 +45,35 @@ const initialNotifications: NotificationItem[] = [
   },
 ]
 
+function getInitials(fullName: string): string {
+  const parts = fullName
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (parts.length === 0) return "PH"
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
 function TopBar({
+  user,
   open,
   navId,
   onOpenNav,
 }: {
+  user: AuthenticatedUser
   open: boolean
   navId: string
   onOpenNav: () => void
 }) {
   const [menuOpen, setMenuOpen] = useState<"notifications" | "profile" | null>(null)
   const [notifications, setNotifications] = useState(initialNotifications)
+  const [isLoggingOut, startLogout] = useTransition()
   const containerRef = useRef<HTMLDivElement>(null)
+
+  const homeHref = getDefaultRouteForRole(user.role)
+  const canViewEmployees = canAccessRoute(user, "/employees")
+  const initials = getInitials(user.fullName)
 
   const unreadCount = notifications.filter((n) => n.unread).length
 
@@ -98,7 +121,7 @@ function TopBar({
         </Button>
 
         <Link
-          href="/"
+          href={homeHref}
           className="flex items-center gap-2 rounded-lg md:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
         >
           <Activity className="size-4 text-emerald" aria-hidden />
@@ -143,14 +166,14 @@ function TopBar({
           className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald/20 text-xs font-semibold text-emerald ring-1 ring-emerald/40">
-            AK
+            {initials}
           </span>
           <span className="hidden flex-col sm:flex">
             <span className="text-xs font-medium leading-tight text-white">
-              Amaya Karunaratne
+              {user.fullName}
             </span>
             <span className="text-[11px] leading-tight text-white/65">
-              HR Manager
+              {user.role}
             </span>
           </span>
           <ChevronDown className="hidden size-3.5 text-white/60 sm:block" aria-hidden />
@@ -217,11 +240,11 @@ function TopBar({
           >
             <div className="border-b border-line px-2.5 py-2">
               <p className="text-sm font-semibold text-navy-900">
-                Amaya Karunaratne
+                {user.fullName}
               </p>
-              <p className="text-xs text-muted-foreground">amaya@pulsehr.lk</p>
+              <p className="truncate text-xs text-muted-foreground">{user.email}</p>
               <div className="mt-2">
-                <Badge>HR Manager</Badge>
+                <Badge>{user.role}</Badge>
               </div>
             </div>
             <div className="mt-1 flex flex-col gap-0.5">
@@ -233,17 +256,31 @@ function TopBar({
                 <Settings className="size-4 text-muted-foreground" aria-hidden />
                 Settings
               </Link>
-              <Link
-                href="/employees"
-                onClick={() => setMenuOpen(null)}
-                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-foreground hover:bg-muted"
-              >
-                <User className="size-4 text-muted-foreground" aria-hidden />
-                Employee directory
-              </Link>
+              {canViewEmployees ? (
+                <Link
+                  href="/employees"
+                  onClick={() => setMenuOpen(null)}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-foreground hover:bg-muted"
+                >
+                  <User className="size-4 text-muted-foreground" aria-hidden />
+                  Employee directory
+                </Link>
+              ) : null}
             </div>
-            <div className="mt-1 border-t border-line px-2.5 pt-2 pb-1 text-[11px] text-muted-foreground">
-              Preview mode · Auth not connected
+            <div className="mt-1 border-t border-line pt-1">
+              <button
+                type="button"
+                disabled={isLoggingOut}
+                onClick={() => {
+                  startLogout(async () => {
+                    await logoutAction()
+                  })
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-danger transition-colors hover:bg-danger/10 disabled:opacity-50"
+              >
+                <LogOut className="size-4 shrink-0" aria-hidden />
+                <span>{isLoggingOut ? "Signing out…" : "Log out"}</span>
+              </button>
             </div>
           </div>
         ) : null}

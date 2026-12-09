@@ -23,13 +23,28 @@ import {
 import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { loginAction, requestPasswordResetAction } from "@/app/login/actions"
 
 type FormErrors = {
   email?: string
   password?: string
 }
 
-export function LoginForm() {
+const INITIAL_ERROR_MESSAGES: Record<string, string> = {
+  account_inactive:
+    "Your account is currently inactive. Please contact your HR Administrator.",
+  profile_missing:
+    "Your user profile is not configured yet. Please contact your HR Administrator.",
+  session_expired: "Your session expired. Please sign in again.",
+}
+
+export function LoginForm({
+  nextPath,
+  initialError,
+}: {
+  nextPath?: string | null
+  initialError?: string | null
+}) {
   const router = useRouter()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -39,8 +54,17 @@ export function LoginForm() {
   const [statusMessage, setStatusMessage] = useState<{
     type: "error" | "success" | "info"
     text: string
-  } | null>(null)
+  } | null>(() => {
+    if (initialError && INITIAL_ERROR_MESSAGES[initialError]) {
+      return {
+        type: "error",
+        text: INITIAL_ERROR_MESSAGES[initialError],
+      }
+    }
+    return null
+  })
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isResetting, setIsResetting] = useState(false)
 
   const validate = () => {
     const nextErrors: FormErrors = {}
@@ -62,7 +86,7 @@ export function LoginForm() {
     return Object.keys(nextErrors).length === 0
   }
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setStatusMessage(null)
 
@@ -72,31 +96,66 @@ export function LoginForm() {
 
     setIsSubmitting(true)
 
-    // Mock authentication delay for UI preview only
-    window.setTimeout(() => {
-      setIsSubmitting(false)
+    try {
+      const result = await loginAction({
+        email,
+        password,
+        rememberMe,
+        next: nextPath,
+      })
+
+      if (!result.ok) {
+        setStatusMessage({
+          type: "error",
+          text: result.error,
+        })
+        setIsSubmitting(false)
+        return
+      }
+
       setStatusMessage({
         type: "success",
-        text: rememberMe
-          ? "Signed in (mock preview). Session remembered — opening dashboard…"
-          : "Signed in (mock preview). Opening dashboard…",
+        text: `Signed in as ${result.role}. Opening your workspace…`,
       })
-      window.setTimeout(() => {
-        router.push("/")
-      }, 650)
-    }, 550)
+      router.replace(result.redirectTo)
+      router.refresh()
+    } catch {
+      setStatusMessage({
+        type: "error",
+        text: "Unable to sign in right now. Please try again shortly.",
+      })
+      setIsSubmitting(false)
+    }
   }
 
-  const handleForgotPassword = () => {
-    const trimmedEmail = email.trim()
+  const handleForgotPassword = async () => {
     setErrors({})
-    setStatusMessage({
-      type: "info",
-      text: trimmedEmail
-        ? `Mock preview: a password reset link would be sent to ${trimmedEmail}.`
-        : "Mock preview: enter your work email above and contact HR Admin or use Supabase reset when connected.",
-    })
+    setIsResetting(true)
+
+    try {
+      const result = await requestPasswordResetAction(email)
+      if (!result.ok) {
+        setStatusMessage({
+          type: "error",
+          text: result.error,
+        })
+      } else {
+        setStatusMessage({
+          type: "info",
+          text: result.message,
+        })
+      }
+    } catch {
+      setStatusMessage({
+        type: "error",
+        text: "Unable to send a password reset email right now.",
+      })
+    } finally {
+      setIsResetting(false)
+    }
   }
+
+  const busy = isSubmitting || isResetting
 
   return (
     <Card className="w-full">
@@ -156,7 +215,7 @@ export function LoginForm() {
                 }}
                 aria-invalid={Boolean(errors.email)}
                 aria-describedby={errors.email ? "login-email-message" : undefined}
-                disabled={isSubmitting}
+                disabled={busy}
                 className="h-10 pl-9"
               />
             </div>
@@ -189,7 +248,7 @@ export function LoginForm() {
                 aria-describedby={
                   errors.password ? "login-password-message" : undefined
                 }
-                disabled={isSubmitting}
+                disabled={busy}
                 className="h-10 pr-10 pl-9"
               />
               <button
@@ -197,7 +256,7 @@ export function LoginForm() {
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
-                disabled={isSubmitting}
+                disabled={busy}
                 className="absolute top-1/2 right-1.5 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-navy-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald disabled:pointer-events-none disabled:opacity-50"
               >
                 {showPassword ? (
@@ -220,7 +279,7 @@ export function LoginForm() {
                 type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
-                disabled={isSubmitting}
+                disabled={busy}
                 className="size-4 rounded border border-line accent-emerald focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
               />
               <span>Remember me</span>
@@ -229,16 +288,16 @@ export function LoginForm() {
             <button
               type="button"
               onClick={handleForgotPassword}
-              disabled={isSubmitting}
+              disabled={busy}
               className="text-sm font-medium text-emerald transition-colors hover:text-emerald-hover focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald disabled:pointer-events-none disabled:opacity-50"
             >
-              Forgot password?
+              {isResetting ? "Sending…" : "Forgot password?"}
             </button>
           </div>
 
           <Button
             type="submit"
-            disabled={isSubmitting}
+            disabled={busy}
             className="mt-1 h-10 w-full"
           >
             {isSubmitting ? (
@@ -254,7 +313,7 @@ export function LoginForm() {
       </CardContent>
 
       <CardFooter className="justify-between gap-2 py-3 text-xs text-muted-foreground">
-        <span>Preview mode · Mock authentication only</span>
+        <span>Supabase Auth · Protected session</span>
         <span>Role-based access</span>
       </CardFooter>
     </Card>

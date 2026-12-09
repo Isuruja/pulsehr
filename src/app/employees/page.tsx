@@ -3,7 +3,7 @@ import { EmployeesDirectory } from "@/components/employees/employees-directory"
 
 export default function EmployeesPage() {
   return (
-    <AppShell>
+    <AppShell allowedRoles={["Admin", "HR Manager"]} pathname="/employees">
       <EmployeesDirectory />
     </AppShell>
   )

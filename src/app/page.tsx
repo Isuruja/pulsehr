@@ -10,7 +10,7 @@ import { RecentAttendanceTable } from "@/components/dashboard/recent-attendance-
 
 export default function Home() {
   return (
-    <AppShell>
+    <AppShell allowedRoles={["Admin", "HR Manager"]} pathname="/">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
         <PageHeader
           title="Dashboard"

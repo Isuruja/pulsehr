@@ -3,7 +3,7 @@ import { PayrollWorkspace } from "@/components/payroll/payroll-workspace"
 
 export default function PayrollPage() {
   return (
-    <AppShell>
+    <AppShell allowedRoles={["Admin", "HR Manager"]} pathname="/payroll">
       <PayrollWorkspace />
     </AppShell>
   )

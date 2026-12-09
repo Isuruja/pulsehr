@@ -17,11 +17,11 @@
 - [x] Settings UI: `/settings` workspace with role-appropriate sections for Admin, HR Manager, and Employee covering company information, profile settings, user and role settings, attendance settings, work schedules, holiday settings, payroll configuration, and notification preferences (mock data, no backend yet).
 - [x] Supabase integration preparation: installed `@supabase/supabase-js` and `@supabase/ssr`, added `.env.example`, and created browser and server Supabase client utilities (`src/lib/supabase/env.ts`, `src/lib/supabase/client.ts`, `src/lib/supabase/server.ts`) without Auth or database features yet.
 - [x] PostgreSQL database design and Supabase migrations: installed Supabase CLI (`supabase`), created schema migrations in `supabase/migrations/` (`202612090001`–`202612090006`) for profiles and user roles, scoped HR permissions, work schedules, employees, consent-gated check-in credentials, Sri Lankan holidays, attendance records, leave policies/balances/requests, salary structures, payroll runs/records, immutable audit logs, and Row Level Security policies, pushed to the linked Supabase project, and verified all 16 tables (no real employee data inserted).
+- [x] Supabase Auth, PostgreSQL profile verification, and server-side role checks: wired Supabase Auth login, logout, password reset, and Remember Me session handling into the existing `/login` UI and `TopBar`; added Next.js 16 `src/proxy.ts` and server-side guards (`src/lib/auth/roles.ts`, `src/lib/auth/server.ts`) verifying `supabase.auth.getUser()` and `profiles` + `hr_manager_permissions` in PostgreSQL; enforced protected routes, role-based redirects for Admin, HR Manager, and Employee, and role-filtered navigation in `AppShell` and `SidebarNav`.
 
 ## Later
 
-- [-] Supabase Auth, PostgreSQL, and server-side role checks
-- [ ] Admin, HR Manager, Employee access
+- [ ] Admin, HR Manager, Employee access (module-level Supabase data scoping across workspaces)
 - [ ] Employees: create and edit, deactivate, keep history
 - [ ] Check-in: face verification, PIN fallback, success only after server confirm
 - [ ] Attendance management

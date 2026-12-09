@@ -15,6 +15,11 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "cn"
+import {
+  canAccessRoute,
+  getDefaultRouteForRole,
+  type AuthenticatedUser,
+} from "@/lib/auth/roles"
 
 export const navItems = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -28,19 +33,25 @@ export const navItems = [
 ] as const
 
 function SidebarNav({
+  user,
   onNavigate,
   showClose = false,
 }: {
+  user: AuthenticatedUser
   onNavigate?: () => void
   showClose?: boolean
 }) {
   const pathname = usePathname()
+  const homeHref = getDefaultRouteForRole(user.role)
+  const visibleNavItems = navItems.filter((item) =>
+    canAccessRoute(user, item.href)
+  )
 
   return (
     <div className="flex h-full w-full flex-col bg-navy-950 text-white">
       <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4">
         <Link
-          href="/"
+          href={homeHref}
           onClick={onNavigate}
           className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald"
         >
@@ -70,7 +81,7 @@ function SidebarNav({
 
       <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 py-3">
         <ul className="flex flex-col gap-1">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const active =
               item.href === "/"
                 ? pathname === "/"
