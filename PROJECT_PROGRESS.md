@@ -16,10 +16,11 @@
 - [x] Reports & Analytics UI: `/reports` workspace with attendance, employee, leave, and payroll reports, monthly statistics, Recharts visualizations, date range and department filters, and report export interface with CSV download and export history (mock data, no Supabase/Auth yet).
 - [x] Settings UI: `/settings` workspace with role-appropriate sections for Admin, HR Manager, and Employee covering company information, profile settings, user and role settings, attendance settings, work schedules, holiday settings, payroll configuration, and notification preferences (mock data, no backend yet).
 - [x] Supabase integration preparation: installed `@supabase/supabase-js` and `@supabase/ssr`, added `.env.example`, and created browser and server Supabase client utilities (`src/lib/supabase/env.ts`, `src/lib/supabase/client.ts`, `src/lib/supabase/server.ts`) without Auth or database features yet.
+- [x] PostgreSQL database design and Supabase migrations: installed Supabase CLI (`supabase`), created schema migrations in `supabase/migrations/` (`202612090001`–`202612090006`) for profiles and user roles, scoped HR permissions, work schedules, employees, consent-gated check-in credentials, Sri Lankan holidays, attendance records, leave policies/balances/requests, salary structures, payroll runs/records, immutable audit logs, and Row Level Security policies, pushed to the linked Supabase project, and verified all 16 tables (no real employee data inserted).
 
 ## Later
 
-- [ ] Supabase Auth, PostgreSQL, and server-side role checks
+- [-] Supabase Auth, PostgreSQL, and server-side role checks
 - [ ] Admin, HR Manager, Employee access
 - [ ] Employees: create and edit, deactivate, keep history
 - [ ] Check-in: face verification, PIN fallback, success only after server confirm
