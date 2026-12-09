@@ -15,6 +15,7 @@
 - [x] Payroll Management UI: `/payroll` workspace with monthly payroll overview, employee salary table, basic salary, allowances and deductions, attendance-based adjustments, gross and net salary, payslip preview, and payroll history (mock data, no real salary calculations or Supabase/Auth yet).
 - [x] Reports & Analytics UI: `/reports` workspace with attendance, employee, leave, and payroll reports, monthly statistics, Recharts visualizations, date range and department filters, and report export interface with CSV download and export history (mock data, no Supabase/Auth yet).
 - [x] Settings UI: `/settings` workspace with role-appropriate sections for Admin, HR Manager, and Employee covering company information, profile settings, user and role settings, attendance settings, work schedules, holiday settings, payroll configuration, and notification preferences (mock data, no backend yet).
+- [x] Supabase integration preparation: installed `@supabase/supabase-js` and `@supabase/ssr`, added `.env.example`, and created browser and server Supabase client utilities (`src/lib/supabase/env.ts`, `src/lib/supabase/client.ts`, `src/lib/supabase/server.ts`) without Auth or database features yet.
 
 ## Later
 
