@@ -22,7 +22,7 @@
 ## Later
 
 - [x] Admin, HR Manager, Employee access (server-side authorization, Supabase RLS hardening, and workspace scoping): hardened Supabase RLS and PostgreSQL security triggers in `supabase/migrations/202612100001_harden_rls_and_account_security.sql` (preventing role self-escalation in `handle_new_user()`, scoping `profiles` and `work_schedules`, blocking unauthorized employee account linking/Admin tampering, preventing attendance tampering, and auditing role/status changes); added fail-closed capability/scope guards (`src/lib/auth/permissions.ts`, `src/lib/auth/server.ts`, `src/lib/auth/roles.ts`); protected sensitive Server Actions (`src/app/actions/account-management.ts`, `src/app/actions/employee-management.ts`, `src/app/actions/settings-management.ts`); scoped `SettingsWorkspace` and `Home` dashboard to verified server roles; and verified all three roles with `src/lib/auth/__tests__/authorization.test.ts`.
-- [ ] Employees: create and edit, deactivate, keep history
+- [x] Employees: create and edit, deactivate, keep history: connected `/employees` (`src/app/employees/page.tsx`) and existing Employee Management UI components (`EmployeesDirectory`, `EmployeeFormDialog`, `EmployeeProfileDialog`, `EmployeeStatusDialog`) to Supabase via `src/lib/employees/queries.ts` and `src/app/actions/employee-management.ts`; implemented scoped CRUD, Admin-only role/account activation & deactivation (`profiles` + `employees`), HR Manager department/location & Admin-protection restrictions, and preserved attendance/leave/payroll history summaries.
 - [ ] Check-in: face verification, PIN fallback, success only after server confirm
 - [ ] Attendance management
 - [ ] Holiday calendar and absence exclusion

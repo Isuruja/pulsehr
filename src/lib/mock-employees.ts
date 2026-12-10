@@ -30,11 +30,13 @@ export const employmentTypes: readonly EmploymentType[] = [
 
 export interface Employee {
   id: string
+  profileId?: string | null
+  managerId?: string | null
   employeeCode: string
   fullName: string
   email: string
   phone: string
-  department: Department
+  department: string
   role: EmployeeRole
   jobTitle: string
   status: EmployeeStatus

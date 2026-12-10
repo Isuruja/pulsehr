@@ -21,6 +21,8 @@ import type { Employee } from "@/lib/mock-employees"
 
 interface EmployeeProfileDialogProps {
   employee: Employee | null
+  canEdit?: boolean
+  canToggleStatus?: boolean
   onClose: () => void
   onEdit: (employee: Employee) => void
   onToggleStatus: (employee: Employee) => void
@@ -55,6 +57,8 @@ function DetailRow({
 
 function EmployeeProfileDialog({
   employee,
+  canEdit = true,
+  canToggleStatus = true,
   onClose,
   onEdit,
   onToggleStatus,
@@ -180,31 +184,39 @@ function EmployeeProfileDialog({
           </div>
 
           <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <Button
-              type="button"
-              variant={isActive ? "destructive" : "outline"}
-              onClick={() => onToggleStatus(employee)}
-            >
-              {isActive ? (
-                <>
-                  <UserMinus />
-                  Deactivate employee
-                </>
-              ) : (
-                <>
-                  <UserCheck />
-                  Activate employee
-                </>
-              )}
-            </Button>
+            {canToggleStatus ? (
+              <Button
+                type="button"
+                variant={isActive ? "destructive" : "outline"}
+                onClick={() => onToggleStatus(employee)}
+              >
+                {isActive ? (
+                  <>
+                    <UserMinus />
+                    Deactivate employee
+                  </>
+                ) : (
+                  <>
+                    <UserCheck />
+                    Activate employee
+                  </>
+                )}
+              </Button>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                Protected account · status managed by Admin
+              </span>
+            )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={onClose}>
                 Close
               </Button>
-              <Button type="button" onClick={() => onEdit(employee)}>
-                <Pencil />
-                Edit details
-              </Button>
+              {canEdit ? (
+                <Button type="button" onClick={() => onEdit(employee)}>
+                  <Pencil />
+                  Edit details
+                </Button>
+              ) : null}
             </div>
           </div>
         </div>

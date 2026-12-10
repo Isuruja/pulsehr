@@ -1,7 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useTransition } from "react"
 import {
+  AlertCircle,
   CheckCircle2,
   Eye,
   Pencil,
@@ -11,6 +12,12 @@ import {
   UserMinus,
   X,
 } from "lucide-react"
+import type { AppRole } from "@/lib/auth/roles"
+import {
+  createEmployeeRecordAction,
+  toggleEmployeeStatusAction,
+  updateEmployeeRecordAction,
+} from "@/app/actions/employee-management"
 import { PageHeader } from "@/components/shell/page-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,12 +48,20 @@ import { EmployeeStatusDialog } from "@/components/employees/employee-status-dia
 import {
   departments,
   employeeRoles,
-  initialEmployees,
-  type Department,
   type Employee,
   type EmployeeRole,
   type EmployeeStatus,
 } from "@/lib/mock-employees"
+
+interface EmployeesDirectoryProps {
+  initialEmployees: Employee[]
+  currentUserId: string
+  currentUserRole: AppRole
+  canManageRoles: boolean
+  canWriteEmployees: boolean
+  allowedDepartments?: string[]
+  initialError?: string | null
+}
 
 const statusFilters: Array<"All" | EmployeeStatus> = [
   "All",
@@ -63,12 +78,18 @@ function getNextEmployeeCode(employees: Employee[]) {
   return `EMP-${String(maxNum + 1).padStart(4, "0")}`
 }
 
-function EmployeesDirectory() {
+function EmployeesDirectory({
+  initialEmployees,
+  currentUserId,
+  currentUserRole,
+  canManageRoles,
+  canWriteEmployees,
+  allowedDepartments = [],
+  initialError = null,
+}: EmployeesDirectoryProps) {
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees)
   const [query, setQuery] = useState("")
-  const [departmentFilter, setDepartmentFilter] = useState<"All" | Department>(
-    "All"
-  )
+  const [departmentFilter, setDepartmentFilter] = useState<string>("All")
   const [roleFilter, setRoleFilter] = useState<"All" | EmployeeRole>("All")
   const [statusFilter, setStatusFilter] = useState<"All" | EmployeeStatus>(
     "All"
@@ -81,6 +102,20 @@ function EmployeesDirectory() {
   )
   const [statusTarget, setStatusTarget] = useState<Employee | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(initialError)
+  const [isPending, startTransition] = useTransition()
+
+  function canEditRow(emp: Employee): boolean {
+    if (!canWriteEmployees) return false
+    if (currentUserRole !== "Admin" && emp.role === "Admin") return false
+    return true
+  }
+
+  function canToggleRowStatus(emp: Employee): boolean {
+    if (!canEditRow(emp)) return false
+    if (emp.profileId && emp.profileId === currentUserId) return false
+    return true
+  }
 
   const profileEmployee = useMemo(
     () => employees.find((e) => e.id === profileEmployeeId) ?? null,
@@ -144,69 +179,120 @@ function EmployeesDirectory() {
   }
 
   function openAddForm() {
+    setActionError(null)
     setEditingEmployee(null)
     setFormOpen(true)
   }
 
   function openEditForm(employee: Employee) {
+    setActionError(null)
     setProfileEmployeeId(null)
     setEditingEmployee(employee)
     setFormOpen(true)
   }
 
   function handleFormSubmit(values: EmployeeFormValues) {
-    if (editingEmployee) {
-      setEmployees((prev) =>
-        prev.map((emp) =>
-          emp.id === editingEmployee.id
-            ? {
-                ...emp,
-                ...values,
-              }
-            : emp
+    setActionError(null)
+    startTransition(async () => {
+      if (editingEmployee) {
+        const res = await updateEmployeeRecordAction({
+          employeeId: editingEmployee.id,
+          employeeCode: values.employeeCode,
+          fullName: values.fullName,
+          email: values.email,
+          phone: values.phone,
+          department: values.department,
+          role: canManageRoles ? values.role : undefined,
+          jobTitle: values.jobTitle,
+          employmentType: values.employmentType,
+          startDate: values.startDate,
+          location: values.location,
+          manager: values.manager,
+          notes: values.notes,
+        })
+
+        if (!res.ok) {
+          setActionError(res.error)
+          return
+        }
+
+        setEmployees((prev) =>
+          prev.map((emp) =>
+            emp.id === editingEmployee.id
+              ? {
+                  ...emp,
+                  ...values,
+                  role: res.data.role,
+                }
+              : emp
+          )
         )
-      )
-      setNotice(`Updated details for ${values.fullName}.`)
-    } else {
-      const created: Employee = {
-        id: `emp-${Date.now()}`,
-        ...values,
-        status: "Active",
-        historySummary: {
-          attendanceDays: 0,
-          leaveTakenDays: 0,
-          payrollRuns: 0,
-        },
+        setNotice(`Updated details for ${values.fullName}.`)
+      } else {
+        const res = await createEmployeeRecordAction({
+          employeeCode: values.employeeCode,
+          fullName: values.fullName,
+          email: values.email,
+          phone: values.phone,
+          department: values.department,
+          role: canManageRoles ? values.role : "Employee",
+          jobTitle: values.jobTitle,
+          employmentType: values.employmentType,
+          startDate: values.startDate,
+          location: values.location,
+          manager: values.manager,
+          notes: values.notes,
+        })
+
+        if (!res.ok) {
+          setActionError(res.error)
+          return
+        }
+
+        setEmployees((prev) => [res.data, ...prev])
+        setNotice(
+          `Added ${res.data.fullName} (${res.data.employeeCode}) to Supabase directory.`
+        )
       }
-      setEmployees((prev) => [created, ...prev])
-      setNotice(`Added ${values.fullName} (${values.employeeCode}) to the directory.`)
-    }
-    setFormOpen(false)
-    setEditingEmployee(null)
+      setFormOpen(false)
+      setEditingEmployee(null)
+    })
   }
 
   function handleConfirmStatus(employee: Employee) {
     const nextStatus: EmployeeStatus =
       employee.status === "Active" ? "Inactive" : "Active"
-    const today = new Date().toISOString().slice(0, 10)
+    setActionError(null)
 
-    setEmployees((prev) =>
-      prev.map((emp) =>
-        emp.id === employee.id
-          ? {
-              ...emp,
-              status: nextStatus,
-              deactivatedAt: nextStatus === "Inactive" ? today : undefined,
-            }
-          : emp
+    startTransition(async () => {
+      const res = await toggleEmployeeStatusAction({
+        employeeId: employee.id,
+        targetStatus: nextStatus,
+      })
+
+      if (!res.ok) {
+        setActionError(res.error)
+        return
+      }
+
+      setEmployees((prev) =>
+        prev.map((emp) =>
+          emp.id === employee.id
+            ? {
+                ...emp,
+                status: res.data.status,
+                deactivatedAt: res.data.deactivatedAt,
+              }
+            : emp
+        )
       )
-    )
-    setStatusTarget(null)
-    setNotice(
-      nextStatus === "Inactive"
-        ? `Deactivated ${employee.fullName}. Attendance, leave, and payroll history remain preserved.`
-        : `Activated ${employee.fullName}.`
-    )
+      setStatusTarget(null)
+      setNotice(
+        res.data.status === "Inactive"
+          ? `Deactivated ${employee.fullName}${res.data.accountSynced ? " and their login account" : ""}. Attendance, leave, and payroll history remain preserved.`
+          : `Activated ${employee.fullName}${res.data.accountSynced ? " and their login account" : ""}.`
+      )
+    })
   }
 
   return (
@@ -215,12 +301,34 @@ function EmployeesDirectory() {
         title="Employees"
         description="Manage employee records, roles, departments, and active status."
         action={
-          <Button type="button" onClick={openAddForm}>
-            <Plus />
-            Add Employee
-          </Button>
+          canWriteEmployees ? (
+            <Button type="button" onClick={openAddForm}>
+              <Plus />
+              Add Employee
+            </Button>
+          ) : undefined
         }
       />
+
+      {actionError && !formOpen && !statusTarget ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="inline-flex size-7 items-center justify-center rounded-lg hover:bg-surface"
+            aria-label="Dismiss error"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ) : null}
 
       {notice ? (
         <div
@@ -315,9 +423,7 @@ function EmployeesDirectory() {
               <NativeSelect
                 aria-label="Filter by department"
                 value={departmentFilter}
-                onChange={(e) =>
-                  setDepartmentFilter(e.target.value as "All" | Department)
-                }
+                onChange={(e) => setDepartmentFilter(e.target.value)}
               >
                 <option value="All">All departments</option>
                 {departments.map((dept) => (
@@ -444,34 +550,41 @@ function EmployeesDirectory() {
                           >
                             <Eye />
                           </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            onClick={() => openEditForm(emp)}
-                            aria-label={`Edit ${emp.fullName}`}
-                            title="Edit details"
-                          >
-                            <Pencil />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            onClick={() => setStatusTarget(emp)}
-                            aria-label={
-                              isActive
-                                ? `Deactivate ${emp.fullName}`
-                                : `Activate ${emp.fullName}`
-                            }
-                            title={isActive ? "Deactivate" : "Activate"}
-                          >
-                            {isActive ? (
-                              <UserMinus className="text-muted-foreground" />
-                            ) : (
-                              <UserCheck className="text-emerald" />
-                            )}
-                          </Button>
+                          {canEditRow(emp) ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => openEditForm(emp)}
+                              aria-label={`Edit ${emp.fullName}`}
+                              title="Edit details"
+                            >
+                              <Pencil />
+                            </Button>
+                          ) : null}
+                          {canToggleRowStatus(emp) ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => {
+                                setActionError(null)
+                                setStatusTarget(emp)
+                              }}
+                              aria-label={
+                                isActive
+                                  ? `Deactivate ${emp.fullName}`
+                                  : `Activate ${emp.fullName}`
+                              }
+                              title={isActive ? "Deactivate" : "Activate"}
+                            >
+                              {isActive ? (
+                                <UserMinus className="text-muted-foreground" />
+                              ) : (
+                                <UserCheck className="text-emerald" />
+                              )}
+                            </Button>
+                          ) : null}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -487,23 +600,40 @@ function EmployeesDirectory() {
         open={formOpen}
         employee={editingEmployee}
         suggestedCode={getNextEmployeeCode(employees)}
+        canManageRoles={canManageRoles}
+        allowedDepartments={allowedDepartments}
+        isSubmitting={isPending}
+        serverError={formOpen ? actionError : null}
         onClose={() => {
           setFormOpen(false)
           setEditingEmployee(null)
+          setActionError(null)
         }}
         onSubmit={handleFormSubmit}
       />
 
       <EmployeeProfileDialog
         employee={profileEmployee}
+        canEdit={profileEmployee ? canEditRow(profileEmployee) : false}
+        canToggleStatus={
+          profileEmployee ? canToggleRowStatus(profileEmployee) : false
+        }
         onClose={() => setProfileEmployeeId(null)}
         onEdit={openEditForm}
-        onToggleStatus={(emp) => setStatusTarget(emp)}
+        onToggleStatus={(emp) => {
+          setActionError(null)
+          setStatusTarget(emp)
+        }}
       />
 
       <EmployeeStatusDialog
         employee={statusTarget}
-        onClose={() => setStatusTarget(null)}
+        isSubmitting={isPending}
+        serverError={statusTarget ? actionError : null}
+        onClose={() => {
+          setStatusTarget(null)
+          setActionError(null)
+        }}
         onConfirm={handleConfirmStatus}
       />
     </div>

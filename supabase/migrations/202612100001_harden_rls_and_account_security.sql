@@ -261,9 +261,9 @@ CREATE POLICY leave_requests_update
     OR (
       employee_id = public.current_employee_id()
       AND status = 'Cancelled'
-      AND approved_by IS NULL
-      AND approved_at IS NULL
-      AND decision_note IS NULL
+      AND reviewed_by IS NULL
+      AND reviewed_at IS NULL
+      AND review_note IS NULL
     )
     OR EXISTS (
       SELECT 1 FROM public.employees e

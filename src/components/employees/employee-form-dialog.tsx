@@ -11,7 +11,6 @@ import {
   departments,
   employeeRoles,
   employmentTypes,
-  type Department,
   type Employee,
   type EmployeeRole,
   type EmploymentType,
@@ -22,7 +21,7 @@ export interface EmployeeFormValues {
   fullName: string
   email: string
   phone: string
-  department: Department
+  department: string
   role: EmployeeRole
   jobTitle: string
   startDate: string
@@ -36,8 +35,12 @@ interface EmployeeFormDialogProps {
   open: boolean
   employee: Employee | null
   suggestedCode: string
+  canManageRoles?: boolean
+  allowedDepartments?: string[]
+  isSubmitting?: boolean
+  serverError?: string | null
   onClose: () => void
-  onSubmit: (values: EmployeeFormValues) => void
+  onSubmit: (values: EmployeeFormValues) => void | Promise<void>
 }
 
 type FormErrors = Partial<Record<keyof EmployeeFormValues, string>>
@@ -45,27 +48,44 @@ type FormErrors = Partial<Record<keyof EmployeeFormValues, string>>
 function EmployeeFormBody({
   employee,
   suggestedCode,
+  canManageRoles,
+  allowedDepartments,
+  isSubmitting,
+  serverError,
   onClose,
   onSubmit,
 }: {
   employee: Employee | null
   suggestedCode: string
+  canManageRoles: boolean
+  allowedDepartments: string[]
+  isSubmitting: boolean
+  serverError: string | null
   onClose: () => void
-  onSubmit: (values: EmployeeFormValues) => void
+  onSubmit: (values: EmployeeFormValues) => void | Promise<void>
 }) {
   const isEditing = employee !== null
+  const availableDepartments =
+    allowedDepartments.length > 0
+      ? Array.from(
+          new Set([
+            ...allowedDepartments,
+            ...(employee?.department ? [employee.department] : []),
+          ])
+        )
+      : [...departments]
 
   const [values, setValues] = useState<EmployeeFormValues>(() => ({
     employeeCode: employee?.employeeCode ?? suggestedCode,
     fullName: employee?.fullName ?? "",
     email: employee?.email ?? "",
-    phone: employee?.phone ?? "",
-    department: employee?.department ?? "Engineering",
+    phone: employee?.phone === "—" ? "" : (employee?.phone ?? ""),
+    department: employee?.department ?? availableDepartments[0] ?? "Engineering",
     role: employee?.role ?? "Employee",
     jobTitle: employee?.jobTitle ?? "",
-    startDate: employee?.startDate ?? "2026-12-06",
+    startDate: employee?.startDate ?? new Date().toISOString().slice(0, 10),
     location: employee?.location ?? "Colombo HQ",
-    manager: employee?.manager ?? "",
+    manager: employee?.manager === "—" ? "" : (employee?.manager ?? ""),
     employmentType: employee?.employmentType ?? "Full-time",
     notes: employee?.notes ?? "",
   }))
@@ -120,6 +140,14 @@ function EmployeeFormBody({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+      {serverError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
+        >
+          {serverError}
+        </div>
+      ) : null}
       <FormGrid>
         <Field label="Full name" htmlFor="emp-full-name" error={errors.fullName}>
           <Input
@@ -170,11 +198,9 @@ function EmployeeFormBody({
           <NativeSelect
             id="emp-department"
             value={values.department}
-            onChange={(e) =>
-              updateField("department", e.target.value as Department)
-            }
+            onChange={(e) => updateField("department", e.target.value)}
           >
-            {departments.map((dept) => (
+            {availableDepartments.map((dept) => (
               <option key={dept} value={dept}>
                 {dept}
               </option>
@@ -185,11 +211,16 @@ function EmployeeFormBody({
         <Field
           label="System role"
           htmlFor="emp-role"
-          hint="Controls module permissions once auth is connected."
+          hint={
+            canManageRoles
+              ? "Controls module permissions in Supabase."
+              : "Only an Admin can assign or modify system roles."
+          }
         >
           <NativeSelect
             id="emp-role"
             value={values.role}
+            disabled={!canManageRoles}
             onChange={(e) =>
               updateField("role", e.target.value as EmployeeRole)
             }
@@ -272,11 +303,20 @@ function EmployeeFormBody({
       </FormGrid>
 
       <div className="flex flex-col-reverse gap-2 border-t border-line pt-4 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onClick={onClose}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onClose}
+          disabled={isSubmitting}
+        >
           Cancel
         </Button>
-        <Button type="submit">
-          {isEditing ? "Save changes" : "Add employee"}
+        <Button type="submit" disabled={isSubmitting}>
+          {isSubmitting
+            ? "Saving..."
+            : isEditing
+              ? "Save changes"
+              : "Add employee"}
         </Button>
       </div>
     </form>
@@ -287,6 +327,10 @@ function EmployeeFormDialog({
   open,
   employee,
   suggestedCode,
+  canManageRoles = true,
+  allowedDepartments = [],
+  isSubmitting = false,
+  serverError = null,
   onClose,
   onSubmit,
 }: EmployeeFormDialogProps) {
@@ -308,6 +352,10 @@ function EmployeeFormDialog({
           key={employee?.id ?? "new"}
           employee={employee}
           suggestedCode={suggestedCode}
+          canManageRoles={canManageRoles}
+          allowedDepartments={allowedDepartments}
+          isSubmitting={isSubmitting}
+          serverError={serverError}
           onClose={onClose}
           onSubmit={onSubmit}
         />
