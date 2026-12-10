@@ -76,7 +76,7 @@ export function canAccessRoute(
 
   if (matchesRoutePrefix(pathname, "/employees")) {
     if (user.role !== "HR Manager") return false
-    return user.hrPermissions ? user.hrPermissions.canManageEmployees : true
+    return user.hrPermissions ? user.hrPermissions.canManageEmployees : false
   }
 
   if (matchesRoutePrefix(pathname, "/payroll")) {
@@ -86,7 +86,7 @@ export function canAccessRoute(
 
   if (matchesRoutePrefix(pathname, "/reports")) {
     if (user.role !== "HR Manager") return false
-    return user.hrPermissions ? user.hrPermissions.canViewReports : true
+    return user.hrPermissions ? user.hrPermissions.canViewReports : false
   }
 
   if (

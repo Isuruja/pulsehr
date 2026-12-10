@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { Plus } from "lucide-react"
 import { AppShell } from "@/components/shell/app-shell"
@@ -7,6 +8,21 @@ import { KpiCards } from "@/components/dashboard/kpi-cards"
 import { AttendanceChart } from "@/components/dashboard/attendance-chart"
 import { QuickActionsPanel } from "@/components/dashboard/quick-actions"
 import { RecentAttendanceTable } from "@/components/dashboard/recent-attendance-table"
+import { hasCapability } from "@/lib/auth/permissions"
+import { requireRoleAccess } from "@/lib/auth/server"
+
+async function DashboardHeaderAction() {
+  const user = await requireRoleAccess(["Admin", "HR Manager"], "/")
+  if (!hasCapability(user, "employees:write")) {
+    return null
+  }
+  return (
+    <Link href="/employees" className={buttonVariants()}>
+      <Plus />
+      Add Employee
+    </Link>
+  )
+}
 
 export default function Home() {
   return (
@@ -16,10 +32,9 @@ export default function Home() {
           title="Dashboard"
           description="Daily workforce attendance, exceptions, and HR quick actions."
           action={
-            <Link href="/employees" className={buttonVariants()}>
-              <Plus />
-              Add Employee
-            </Link>
+            <Suspense fallback={null}>
+              <DashboardHeaderAction />
+            </Suspense>
           }
         />
 

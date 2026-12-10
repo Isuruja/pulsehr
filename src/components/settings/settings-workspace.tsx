@@ -14,8 +14,10 @@ import {
 } from "lucide-react"
 import { cn } from "cn"
 import { PageHeader } from "@/components/shell/page-header"
+import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
-import { NativeSelect } from "@/components/ui/native-select"
+import type { AuthenticatedUser } from "@/lib/auth/roles"
+import { getAuthorizedSettingsSections } from "@/lib/auth/permissions"
 import {
   AttendanceSettingsSection,
   CompanyInfoSection,
@@ -26,7 +28,7 @@ import {
   UsersRolesSection,
   WorkSchedulesSection,
 } from "@/components/settings/settings-sections"
-import { employeeRoles, type EmployeeRole } from "@/lib/mock-employees"
+import type { EmployeeRole } from "@/lib/mock-employees"
 import {
   initialAttendancePolicy,
   initialCompanyInfo,
@@ -69,15 +71,23 @@ const roleAccessSummaries: Record<EmployeeRole, string> = {
   Employee: "Self-service only · Personal profile and notification preferences",
 }
 
-export function SettingsWorkspace() {
-  const [activeRole, setActiveRole] = useState<EmployeeRole>("Admin")
+export function SettingsWorkspace({ user }: { user: AuthenticatedUser }) {
+  const activeRole: EmployeeRole = user.role
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>("profile")
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
 
   const [profilesByRole, setProfilesByRole] = useState<
     Record<EmployeeRole, ProfileSettings>
-  >(roleProfilePresets)
+  >(() => ({
+    ...roleProfilePresets,
+    [user.role]: {
+      ...roleProfilePresets[user.role],
+      fullName: user.fullName,
+      email: user.email,
+      role: user.role,
+    },
+  }))
   const [notifications, setNotifications] =
     useState<NotificationPreferences>(initialNotifications)
   const [companyInfo, setCompanyInfo] =
@@ -93,28 +103,22 @@ export function SettingsWorkspace() {
   const [payrollConfig, setPayrollConfig] =
     useState<PayrollConfigSettings>(initialPayrollConfig)
 
+  const authorizedSectionIds = useMemo(
+    () => new Set(getAuthorizedSettingsSections(user)),
+    [user]
+  )
+
   const visibleSections = useMemo(
     () =>
       settingsSections.filter((section) =>
-        section.allowedRoles.includes(activeRole)
+        authorizedSectionIds.has(section.id)
       ),
-    [activeRole]
+    [authorizedSectionIds]
   )
 
   const effectiveSection = visibleSections.some((s) => s.id === activeSection)
     ? activeSection
-    : visibleSections[0].id
-
-  const handleRoleSwitch = (nextRole: EmployeeRole) => {
-    setActiveRole(nextRole)
-    setSaveNotice(null)
-    const allowed = settingsSections.filter((s) =>
-      s.allowedRoles.includes(nextRole)
-    )
-    if (!allowed.some((s) => s.id === activeSection)) {
-      setActiveSection(allowed[0].id)
-    }
-  }
+    : (visibleSections[0]?.id ?? "profile")
 
   const handleSave = (sectionLabel: string) => {
     setSaveNotice(
@@ -172,26 +176,9 @@ export function SettingsWorkspace() {
         title="Settings"
         description="Role-appropriate organization, attendance, holiday, payroll, and personal preferences."
         action={
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="settings-role-preview"
-              className="text-xs font-medium text-muted-foreground"
-            >
-              Preview role
-            </label>
-            <NativeSelect
-              id="settings-role-preview"
-              value={activeRole}
-              onChange={(e) => handleRoleSwitch(e.target.value as EmployeeRole)}
-              className="h-9 min-w-36"
-            >
-              {employeeRoles.map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
+          <Badge variant="outline" className="px-3 py-1 text-xs font-medium">
+            Role: {activeRole}
+          </Badge>
         }
       />
 
