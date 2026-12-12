@@ -1,26 +1,39 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { CalendarCheck, Camera, History, ListChecks } from "lucide-react"
+import {
+  AlertCircle,
+  CalendarCheck,
+  CalendarClock,
+  CalendarHeart,
+  Camera,
+  History,
+  ListChecks,
+} from "lucide-react"
 import { PageHeader, SectionLabel } from "@/components/shell/page-header"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Status } from "@/components/ui/status"
 import { AttendanceTable } from "@/components/attendance/attendance-table"
 import { CheckInPanel } from "@/components/attendance/check-in-panel"
+import { WorkSchedulesPanel } from "@/components/attendance/work-schedules-panel"
 import {
-  attendanceEmployees,
-  type AttendanceStatus,
-  type DailyAttendanceEntry,
-  initialAttendanceRecords,
-  TODAY_DATE,
-} from "@/lib/mock-attendance"
+  buildDailyAttendanceEntries,
+  findApplicableHoliday,
+} from "@/lib/attendance/evaluation"
+import type { AttendanceWorkspaceData } from "@/lib/attendance/queries"
+import type {
+  AttendanceEmployee,
+  AttendanceRecordItem,
+  WorkSchedule,
+} from "@/lib/attendance/types"
+import type { AttendanceStatus } from "@/lib/mock-attendance"
 import { cn } from "cn"
 
-type AttendanceTab = "daily" | "check-in" | "history"
+type AttendanceTab = "daily" | "check-in" | "history" | "schedules"
 
 function filterRecords(
-  records: DailyAttendanceEntry[],
+  records: AttendanceRecordItem[],
   {
     dateFilter,
     employeeFilter,
@@ -49,14 +62,30 @@ function filterRecords(
   })
 }
 
-function AttendanceWorkspace() {
-  const [records, setRecords] = useState<DailyAttendanceEntry[]>(
-    initialAttendanceRecords
+function AttendanceWorkspace({
+  initialData,
+  canManageSchedules,
+  canAssignSchedules,
+}: {
+  initialData: AttendanceWorkspaceData
+  canManageSchedules: boolean
+  canAssignSchedules: boolean
+}) {
+  const [employees, setEmployees] = useState<AttendanceEmployee[]>(
+    initialData.employees
+  )
+  const [records, setRecords] = useState<AttendanceRecordItem[]>(
+    initialData.records
+  )
+  const [workSchedules, setWorkSchedules] = useState<WorkSchedule[]>(
+    initialData.workSchedules
   )
   const [activeTab, setActiveTab] = useState<AttendanceTab>("daily")
 
+  const todayIso = initialData.todayIso
+
   // Daily attendance filters
-  const [dailyDate, setDailyDate] = useState<string>(TODAY_DATE)
+  const [dailyDate, setDailyDate] = useState<string>(todayIso)
   const [dailyEmployee, setDailyEmployee] = useState<string>("All")
   const [dailySearch, setDailySearch] = useState<string>("")
   const [dailyStatus, setDailyStatus] = useState<"All" | AttendanceStatus>(
@@ -72,9 +101,36 @@ function AttendanceWorkspace() {
   )
 
   const dailyRecordsForDate = useMemo(
-    () => records.filter((row) => row.date === dailyDate),
-    [records, dailyDate]
+    () =>
+      buildDailyAttendanceEntries({
+        dateIso: dailyDate,
+        todayIso,
+        employees,
+        recordedEntries: records,
+        schedules: workSchedules,
+        holidays: initialData.holidays,
+        approvedLeaves: initialData.approvedLeaves,
+      }),
+    [
+      dailyDate,
+      todayIso,
+      employees,
+      records,
+      workSchedules,
+      initialData.holidays,
+      initialData.approvedLeaves,
+    ]
   )
+
+  const activeHolidayOnDailyDate = useMemo(() => {
+    const locations = new Set(employees.map((e) => e.location))
+    locations.add("All Staff")
+    for (const loc of locations) {
+      const hol = findApplicableHoliday(dailyDate, loc, initialData.holidays)
+      if (hol) return hol
+    }
+    return null
+  }, [dailyDate, employees, initialData.holidays])
 
   const dailyCounts = useMemo(() => {
     const counts = {
@@ -94,13 +150,13 @@ function AttendanceWorkspace() {
 
   const filteredDaily = useMemo(
     () =>
-      filterRecords(records, {
+      filterRecords(dailyRecordsForDate, {
         dateFilter: dailyDate,
         employeeFilter: dailyEmployee,
         searchQuery: dailySearch,
         statusFilter: dailyStatus,
       }),
-    [records, dailyDate, dailyEmployee, dailySearch, dailyStatus]
+    [dailyRecordsForDate, dailyDate, dailyEmployee, dailySearch, dailyStatus]
   )
 
   const filteredHistory = useMemo(
@@ -122,107 +178,48 @@ function AttendanceWorkspace() {
     return { total, present, late, completed }
   }, [filteredHistory])
 
-  function handleRecordAttendance({
-    employeeCode,
-    action,
-    method,
-    timestamp,
-  }: {
-    employeeCode: string
-    action: "check-in" | "check-out"
-    method: "Face" | "PIN"
-    timestamp: string
-  }): { ok: true } | { ok: false; error: string } {
-    const employee = attendanceEmployees.find(
-      (e) => e.employeeCode === employeeCode
-    )
-    if (!employee) {
-      return { ok: false, error: "Employee not found." }
-    }
-
-    const existing = records.find(
-      (r) => r.date === TODAY_DATE && r.employeeCode === employeeCode
-    )
-
-    if (action === "check-in") {
-      if (existing && existing.checkIn !== "—") {
-        return {
-          ok: false,
-          error: `${employee.name} is already checked in today at ${existing.checkIn}.`,
-        }
+  function handleRecordSuccess(saved: AttendanceRecordItem) {
+    setRecords((prev) => {
+      const idx = prev.findIndex((r) => r.id === saved.id)
+      if (idx >= 0) {
+        const next = [...prev]
+        next[idx] = saved
+        return next
       }
+      return [saved, ...prev]
+    })
+  }
 
-      const nowHour = new Date().getHours()
-      const nextStatus: AttendanceStatus = nowHour >= 9 ? "Late" : "Present"
-
-      if (existing) {
-        setRecords((prev) =>
-          prev.map((row) =>
-            row.id === existing.id
-              ? {
-                  ...row,
-                  checkIn: timestamp,
-                  checkOut: "—",
-                  workHours: "In progress",
-                  method,
-                  status: nextStatus,
-                }
-              : row
-          )
-        )
-      } else {
-        const newEntry: DailyAttendanceEntry = {
-          id: `att-${TODAY_DATE}-${Date.now()}`,
-          date: TODAY_DATE,
-          employeeCode: employee.employeeCode,
-          name: employee.name,
-          role: employee.role,
-          department: employee.department,
-          checkIn: timestamp,
-          checkOut: "—",
-          workHours: "In progress",
-          method,
-          status: nextStatus,
-          location: employee.location,
-        }
-        setRecords((prev) => [newEntry, ...prev])
-      }
-      return { ok: true }
-    }
-
-    // Check-out
-    if (!existing || existing.checkIn === "—") {
-      return {
-        ok: false,
-        error: `${employee.name} has not checked in today yet.`,
-      }
-    }
-    if (existing.checkOut !== "—") {
-      return {
-        ok: false,
-        error: `${employee.name} already checked out today at ${existing.checkOut}.`,
-      }
-    }
-
-    setRecords((prev) =>
-      prev.map((row) =>
-        row.id === existing.id
-          ? {
-              ...row,
-              checkOut: timestamp,
-              workHours: "8h 15m",
-            }
-          : row
+  function handlePinConfigured(employeeId: string) {
+    setEmployees((prev) =>
+      prev.map((e) =>
+        e.id === employeeId ? { ...e, pinConfigured: true } : e
       )
     )
-    return { ok: true }
+  }
+
+  function handleConsentSaved(employeeId: string) {
+    setEmployees((prev) =>
+      prev.map((e) =>
+        e.id === employeeId ? { ...e, faceConsentGiven: true } : e
+      )
+    )
+  }
+
+  function handleEmployeeScheduleAssigned(
+    employeeId: string,
+    workScheduleId: string | null
+  ) {
+    setEmployees((prev) =>
+      prev.map((e) => (e.id === employeeId ? { ...e, workScheduleId } : e))
+    )
   }
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <PageHeader
         title="Attendance"
-        description="Daily check-in logs, consent-first webcam & PIN verification, and attendance history."
+        description="Daily check-in logs, consent-first webcam & PIN verification, work schedules, and attendance history."
         action={
           activeTab === "check-in" ? (
             <Button
@@ -241,6 +238,16 @@ function AttendanceWorkspace() {
           )
         }
       />
+
+      {initialData.error ? (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle className="size-4 shrink-0" />
+          <span>{initialData.error}</span>
+        </div>
+      ) : null}
 
       {/* View Switcher */}
       <div
@@ -295,14 +302,35 @@ function AttendanceWorkspace() {
           <History className="size-4" />
           Attendance History
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "schedules"}
+          onClick={() => setActiveTab("schedules")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+            activeTab === "schedules"
+              ? "bg-navy-900 text-white"
+              : "bg-surface text-muted-foreground hover:bg-muted hover:text-navy-900"
+          )}
+        >
+          <CalendarClock className="size-4" />
+          Work Schedules
+        </button>
       </div>
 
       {activeTab === "check-in" ? (
         <CheckInPanel
+          employees={employees}
           records={records}
-          onRecordAttendance={handleRecordAttendance}
+          todayIso={todayIso}
+          currentEmployeeId={initialData.currentEmployeeId}
+          onRecordSuccess={handleRecordSuccess}
+          onPinConfigured={handlePinConfigured}
+          onConsentSaved={handleConsentSaved}
           onViewDailyLog={() => {
-            setDailyDate(TODAY_DATE)
+            setDailyDate(todayIso)
             setActiveTab("daily")
           }}
         />
@@ -310,7 +338,24 @@ function AttendanceWorkspace() {
 
       {activeTab === "daily" ? (
         <div className="flex flex-col gap-6">
-          <section aria-labelledby="daily-summary-label" className="flex flex-col gap-3">
+          {activeHolidayOnDailyDate ? (
+            <div className="flex items-center gap-3 rounded-lg border border-emerald/30 bg-emerald/10 px-4 py-3 text-sm text-navy-900">
+              <CalendarHeart className="size-4 shrink-0 text-emerald" />
+              <span>
+                <span className="font-medium">
+                  {activeHolidayOnDailyDate.name}
+                </span>{" "}
+                ({activeHolidayOnDailyDate.category} ·{" "}
+                {activeHolidayOnDailyDate.scope}) — excluded from employee
+                absence calculations.
+              </span>
+            </div>
+          ) : null}
+
+          <section
+            aria-labelledby="daily-summary-label"
+            className="flex flex-col gap-3"
+          >
             <SectionLabel id="daily-summary-label">
               Daily summary ({dailyDate})
             </SectionLabel>
@@ -321,7 +366,9 @@ function AttendanceWorkspace() {
                   <p className="text-2xl font-semibold text-navy-900">
                     {dailyCounts.present}
                   </p>
-                  <p className="text-xs text-muted-foreground">On-time arrivals</p>
+                  <p className="text-xs text-muted-foreground">
+                    On-time arrivals
+                  </p>
                 </CardContent>
               </Card>
 
@@ -331,7 +378,9 @@ function AttendanceWorkspace() {
                   <p className="text-2xl font-semibold text-navy-900">
                     {dailyCounts.late}
                   </p>
-                  <p className="text-xs text-muted-foreground">After 09:00 AM</p>
+                  <p className="text-xs text-muted-foreground">
+                    After schedule grace period
+                  </p>
                 </CardContent>
               </Card>
 
@@ -341,7 +390,9 @@ function AttendanceWorkspace() {
                   <p className="text-2xl font-semibold text-navy-900">
                     {dailyCounts.onLeave}
                   </p>
-                  <p className="text-xs text-muted-foreground">Approved leave</p>
+                  <p className="text-xs text-muted-foreground">
+                    Approved leave (not absent)
+                  </p>
                 </CardContent>
               </Card>
 
@@ -351,7 +402,9 @@ function AttendanceWorkspace() {
                   <p className="text-2xl font-semibold text-navy-900">
                     {dailyCounts.absent}
                   </p>
-                  <p className="text-xs text-muted-foreground">No check-in logged</p>
+                  <p className="text-xs text-muted-foreground">
+                    Unexcused working-day absence
+                  </p>
                 </CardContent>
               </Card>
             </div>
@@ -360,10 +413,11 @@ function AttendanceWorkspace() {
           <AttendanceTable
             title="Daily attendance table"
             description="Filter by date, employee, or status to review check-ins and check-outs."
+            employees={employees}
             records={filteredDaily}
             showDateColumn={false}
             dateFilter={dailyDate}
-            onDateFilterChange={(val) => setDailyDate(val || TODAY_DATE)}
+            onDateFilterChange={(val) => setDailyDate(val || todayIso)}
             allowAllDates={false}
             employeeFilter={dailyEmployee}
             onEmployeeFilterChange={setDailyEmployee}
@@ -372,7 +426,7 @@ function AttendanceWorkspace() {
             statusFilter={dailyStatus}
             onStatusFilterChange={setDailyStatus}
             onResetFilters={() => {
-              setDailyDate(TODAY_DATE)
+              setDailyDate(todayIso)
               setDailyEmployee("All")
               setDailySearch("")
               setDailyStatus("All")
@@ -383,7 +437,10 @@ function AttendanceWorkspace() {
 
       {activeTab === "history" ? (
         <div className="flex flex-col gap-6">
-          <section aria-labelledby="history-summary-label" className="flex flex-col gap-3">
+          <section
+            aria-labelledby="history-summary-label"
+            className="flex flex-col gap-3"
+          >
             <SectionLabel id="history-summary-label">
               History overview
             </SectionLabel>
@@ -441,6 +498,7 @@ function AttendanceWorkspace() {
           <AttendanceTable
             title="Attendance history"
             description="Multi-day attendance log across all employees and verification methods."
+            employees={employees}
             records={filteredHistory}
             showDateColumn={true}
             dateFilter={historyDate}
@@ -460,6 +518,17 @@ function AttendanceWorkspace() {
             }}
           />
         </div>
+      ) : null}
+
+      {activeTab === "schedules" ? (
+        <WorkSchedulesPanel
+          schedules={workSchedules}
+          employees={employees}
+          canManageSchedules={canManageSchedules}
+          canAssignSchedules={canAssignSchedules}
+          onSchedulesChange={setWorkSchedules}
+          onEmployeeScheduleAssigned={handleEmployeeScheduleAssigned}
+        />
       ) : null}
     </div>
   )

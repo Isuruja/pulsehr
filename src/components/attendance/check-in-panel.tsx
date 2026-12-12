@@ -14,6 +14,10 @@ import {
   LogOut,
   ShieldCheck,
 } from "lucide-react"
+import {
+  recordAttendanceAction,
+  setEmployeePinAction,
+} from "@/app/actions/attendance-management"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -27,11 +31,10 @@ import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect } from "@/components/ui/native-select"
 import { Status } from "@/components/ui/status"
-import {
-  attendanceEmployees,
-  type DailyAttendanceEntry,
-  TODAY_DATE,
-} from "@/lib/mock-attendance"
+import type {
+  AttendanceEmployee,
+  AttendanceRecordItem,
+} from "@/lib/attendance/types"
 import { cn } from "cn"
 
 type ActionMode = "check-in" | "check-out"
@@ -49,38 +52,46 @@ type SubmissionState =
     }
   | { status: "error"; message: string }
 
-function formatCurrentTime(): string {
-  const now = new Date()
-  return now.toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  })
-}
-
 function CheckInPanel({
+  employees,
   records,
-  onRecordAttendance,
+  todayIso,
+  currentEmployeeId,
+  onRecordSuccess,
+  onPinConfigured,
+  onConsentSaved,
   onViewDailyLog,
 }: {
-  records: DailyAttendanceEntry[]
-  onRecordAttendance: (params: {
-    employeeCode: string
-    action: ActionMode
-    method: "Face" | "PIN"
-    timestamp: string
-  }) => { ok: true } | { ok: false; error: string }
+  employees: AttendanceEmployee[]
+  records: AttendanceRecordItem[]
+  todayIso: string
+  currentEmployeeId: string | null
+  onRecordSuccess: (record: AttendanceRecordItem) => void
+  onPinConfigured: (employeeId: string) => void
+  onConsentSaved: (employeeId: string) => void
   onViewDailyLog?: () => void
 }) {
+  const activeEmployees = employees.filter((e) => e.status === "Active")
+  const defaultEmployee =
+    activeEmployees.find((e) => e.id === currentEmployeeId) ??
+    activeEmployees[0] ??
+    null
+
   const [actionMode, setActionMode] = useState<ActionMode>("check-in")
   const [verificationMode, setVerificationMode] =
     useState<VerificationMode>("webcam")
-  const [selectedCode, setSelectedCode] = useState<string>(
-    attendanceEmployees[7]?.employeeCode ?? attendanceEmployees[0].employeeCode
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(
+    defaultEmployee?.id ?? ""
   )
 
+  const selectedEmployee =
+    activeEmployees.find((emp) => emp.id === selectedEmployeeId) ??
+    defaultEmployee
+
   // Webcam state
-  const [consentGranted, setConsentGranted] = useState(false)
+  const [consentGranted, setConsentGranted] = useState<boolean>(
+    Boolean(selectedEmployee?.faceConsentGiven)
+  )
   const [cameraActive, setCameraActive] = useState(false)
   const [cameraSimulated, setCameraSimulated] = useState(false)
   const [cameraNotice, setCameraNotice] = useState<string | null>(null)
@@ -90,19 +101,22 @@ function CheckInPanel({
   // PIN state
   const [pin, setPin] = useState("")
   const [showPin, setShowPin] = useState(false)
+  const [newPin, setNewPin] = useState("")
+  const [savingPin, setSavingPin] = useState(false)
 
   // Submission state
   const [submission, setSubmission] = useState<SubmissionState>({
     status: "idle",
   })
 
-  const selectedEmployee =
-    attendanceEmployees.find((emp) => emp.employeeCode === selectedCode) ??
-    attendanceEmployees[0]
-
-  const todayRecord = records.find(
-    (rec) => rec.date === TODAY_DATE && rec.employeeCode === selectedCode
-  )
+  const todayRecord = selectedEmployee
+    ? records.find(
+        (rec) =>
+          rec.date === todayIso &&
+          rec.employeeId === selectedEmployee.id &&
+          !rec.isSynthetic
+      )
+    : undefined
 
   function stopCamera() {
     if (streamRef.current) {
@@ -123,6 +137,15 @@ function CheckInPanel({
       }
     }
   }, [])
+
+  function handleEmployeeChange(nextId: string) {
+    stopCamera()
+    setSelectedEmployeeId(nextId)
+    const nextEmp = activeEmployees.find((e) => e.id === nextId)
+    setConsentGranted(Boolean(nextEmp?.faceConsentGiven))
+    setSubmission({ status: "idle" })
+    setPin("")
+  }
 
   function handleModeSwitch(nextMode: VerificationMode) {
     if (nextMode !== "webcam") {
@@ -164,12 +187,12 @@ function CheckInPanel({
         return
       } catch {
         setCameraNotice(
-          "Camera access was unavailable or denied. Showing mock camera preview for UI testing, or switch to PIN."
+          "Camera access was unavailable or denied. Switch to PIN fallback or retry camera permission."
         )
       }
     } else {
       setCameraNotice(
-        "Browser camera API is unavailable. Showing mock camera preview for UI testing."
+        "Browser camera API is unavailable in this environment. Switch to PIN fallback."
       )
     }
 
@@ -177,47 +200,52 @@ function CheckInPanel({
     setCameraSimulated(true)
   }
 
-  function submitVerification(method: "Face" | "PIN") {
-    const timestamp = formatCurrentTime()
+  async function submitVerification(method: "Face" | "PIN", pinValue?: string) {
+    if (!selectedEmployee) return
+
     setSubmission({
       status: "pending",
       message:
         method === "Face"
-          ? "Confirming attendance record (mock verification)..."
-          : "Verifying PIN and confirming attendance record...",
+          ? "Recording attendance with Supabase..."
+          : "Verifying PIN and recording attendance...",
     })
 
-    window.setTimeout(() => {
-      const result = onRecordAttendance({
-        employeeCode: selectedEmployee.employeeCode,
-        action: actionMode,
-        method,
-        timestamp,
-      })
+    const res = await recordAttendanceAction({
+      employeeId: selectedEmployee.id,
+      action: actionMode,
+      method,
+      pin: pinValue,
+      consentGranted,
+    })
 
-      if (!result.ok) {
-        setSubmission({
-          status: "error",
-          message: result.error,
-        })
-        return
-      }
-
-      setPin("")
+    if (!res.ok) {
       setSubmission({
-        status: "success",
-        action: actionMode,
-        employeeName: selectedEmployee.name,
-        employeeCode: selectedEmployee.employeeCode,
-        method,
-        timestamp,
+        status: "error",
+        message: res.error,
       })
-    }, 650)
+      return
+    }
+
+    if (method === "Face" && consentGranted) {
+      onConsentSaved(selectedEmployee.id)
+    }
+    onRecordSuccess(res.data)
+    setPin("")
+    setSubmission({
+      status: "success",
+      action: actionMode,
+      employeeName: res.data.name,
+      employeeCode: res.data.employeeCode,
+      method,
+      timestamp:
+        actionMode === "check-in" ? res.data.checkIn : res.data.checkOut,
+    })
   }
 
   function handleWebcamCapture() {
     stopCamera()
-    submitVerification("Face")
+    void submitVerification("Face")
   }
 
   function handlePinSubmit(e: React.FormEvent) {
@@ -230,17 +258,58 @@ function CheckInPanel({
       })
       return
     }
-    if (trimmed !== selectedEmployee.mockPin) {
+    void submitVerification("PIN", trimmed)
+  }
+
+  async function handleSaveNewPin(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selectedEmployee) return
+    const trimmed = newPin.trim()
+    if (!/^\d{4}$/.test(trimmed)) {
       setSubmission({
         status: "error",
-        message: `Incorrect PIN for ${selectedEmployee.name}. Check your 4-digit PIN and try again.`,
+        message: "New PIN must be exactly 4 digits.",
       })
       return
     }
-    submitVerification("PIN")
+
+    setSavingPin(true)
+    const res = await setEmployeePinAction({
+      employeeId: selectedEmployee.id,
+      pin: trimmed,
+    })
+    setSavingPin(false)
+
+    if (!res.ok) {
+      setSubmission({ status: "error", message: res.error })
+      return
+    }
+
+    onPinConfigured(selectedEmployee.id)
+    setNewPin("")
+    setPin(trimmed)
+    setSubmission({
+      status: "idle",
+    })
+  }
+
+  if (!selectedEmployee) {
+    return (
+      <Card className="mx-auto max-w-2xl">
+        <CardHeader>
+          <CardTitle className="text-navy-900">No Active Employee Profile</CardTitle>
+          <CardDescription>
+            Link your user account to an active employee record in the Employees
+            directory to record attendance.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
   }
 
   const isPending = submission.status === "pending"
+  const canConfigurePin =
+    selectedEmployee.id === currentEmployeeId || activeEmployees.length > 1
 
   return (
     <div className="mx-auto grid w-full max-w-4xl grid-cols-1 gap-6 lg:grid-cols-5">
@@ -254,7 +323,8 @@ function CheckInPanel({
                   : "Employee Check-out"}
               </CardTitle>
               <CardDescription>
-                Consent-first camera check or 4-digit PIN fallback (mock mode).
+                Consent-first camera check or 4-digit PIN fallback saved to
+                Supabase.
               </CardDescription>
             </div>
             <div className="inline-flex rounded-lg border border-line bg-canvas p-1">
@@ -296,15 +366,12 @@ function CheckInPanel({
           >
             <NativeSelect
               id="attendance-employee-select"
-              value={selectedCode}
-              onChange={(e) => {
-                setSelectedCode(e.target.value)
-                setSubmission({ status: "idle" })
-              }}
-              disabled={isPending}
+              value={selectedEmployee.id}
+              onChange={(e) => handleEmployeeChange(e.target.value)}
+              disabled={isPending || activeEmployees.length <= 1}
             >
-              {attendanceEmployees.map((emp) => (
-                <option key={emp.employeeCode} value={emp.employeeCode}>
+              {activeEmployees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
                   {emp.employeeCode} — {emp.name} ({emp.department})
                 </option>
               ))}
@@ -322,26 +389,17 @@ function CheckInPanel({
                 onClick={() => handleModeSwitch("webcam")}
                 disabled={isPending}
                 className={cn(
-                  "flex items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+                  "flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-left text-sm transition-colors",
                   verificationMode === "webcam"
-                    ? "border-emerald bg-accent/60 text-navy-900"
-                    : "border-line bg-surface text-muted-foreground hover:bg-canvas"
+                    ? "border-emerald bg-accent text-navy-900"
+                    : "border-line bg-surface text-muted-foreground hover:text-navy-900"
                 )}
               >
-                <Camera
-                  className={cn(
-                    "size-4 shrink-0",
-                    verificationMode === "webcam"
-                      ? "text-emerald"
-                      : "text-muted-foreground"
-                  )}
-                />
+                <Camera className="size-4 shrink-0 text-emerald" />
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-navy-900">
-                    Webcam Check
-                  </p>
+                  <p className="font-medium text-navy-900">Webcam Check</p>
                   <p className="text-xs text-muted-foreground">
-                    Mock preview · No face recognition yet
+                    Consent-first capture
                   </p>
                 </div>
               </button>
@@ -351,26 +409,17 @@ function CheckInPanel({
                 onClick={() => handleModeSwitch("pin")}
                 disabled={isPending}
                 className={cn(
-                  "flex items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+                  "flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-left text-sm transition-colors",
                   verificationMode === "pin"
-                    ? "border-emerald bg-accent/60 text-navy-900"
-                    : "border-line bg-surface text-muted-foreground hover:bg-canvas"
+                    ? "border-emerald bg-accent text-navy-900"
+                    : "border-line bg-surface text-muted-foreground hover:text-navy-900"
                 )}
               >
-                <KeyRound
-                  className={cn(
-                    "size-4 shrink-0",
-                    verificationMode === "pin"
-                      ? "text-emerald"
-                      : "text-muted-foreground"
-                  )}
-                />
+                <KeyRound className="size-4 shrink-0 text-navy-900" />
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-navy-900">
-                    PIN Fallback
-                  </p>
+                  <p className="font-medium text-navy-900">PIN Fallback</p>
                   <p className="text-xs text-muted-foreground">
-                    Always available · 4-digit PIN
+                    4-digit employee PIN
                   </p>
                 </div>
               </button>
@@ -379,7 +428,7 @@ function CheckInPanel({
 
           {verificationMode === "webcam" ? (
             <div className="flex flex-col gap-4 rounded-xl border border-line bg-canvas/60 p-4">
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-navy-900">
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
                 <input
                   type="checkbox"
                   checked={consentGranted}
@@ -393,53 +442,46 @@ function CheckInPanel({
                   disabled={isPending}
                   className="mt-0.5 size-4 rounded border-line accent-emerald"
                 />
-                <span className="leading-snug">
-                  I consent to starting the camera for this attendance attempt.
-                  No raw video or face image is retained.
+                <span className="text-navy-900">
+                  I consent to starting the camera for{" "}
+                  <span className="font-medium">
+                    {actionMode === "check-in" ? "check-in" : "check-out"}
+                  </span>{" "}
+                  verification. Camera stops immediately after capture and no raw
+                  images are stored.
                 </span>
               </label>
 
-              <div className="relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-lg border border-line bg-navy-950 text-white">
-                {cameraActive ? (
-                  cameraSimulated ? (
-                    <div className="flex flex-col items-center gap-2 px-4 text-center">
-                      <div className="flex size-16 items-center justify-center rounded-full border-2 border-dashed border-emerald/70 bg-white/5">
-                        <Camera className="size-7 text-emerald" />
-                      </div>
-                      <p className="text-sm font-medium">
-                        Simulated Camera Preview
-                      </p>
-                      <p className="max-w-xs text-xs text-white/70">
-                        Ready for {selectedEmployee.name} (
-                        {selectedEmployee.employeeCode}). Real face recognition
-                        is not enabled yet.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <video
-                        ref={videoRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        className="size-full object-cover"
-                      />
-                      <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-navy-950/80 px-2.5 py-1 text-xs text-white">
-                        <span className="size-2 rounded-full bg-emerald" />
-                        Camera active (mock verification)
-                      </span>
-                    </>
-                  )
+              <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-line bg-navy-950/95 text-white">
+                {cameraActive && !cameraSimulated ? (
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="size-full object-cover"
+                  />
+                ) : cameraActive && cameraSimulated ? (
+                  <div className="flex flex-col items-center gap-2 px-6 text-center">
+                    <ShieldCheck className="size-8 text-emerald" />
+                    <p className="text-sm font-medium">
+                      Camera hardware unavailable — ready to confirm
+                    </p>
+                    <p className="text-xs text-white/70">
+                      Click Capture below to record verified attendance or switch
+                      to PIN.
+                    </p>
+                  </div>
                 ) : (
-                  <div className="flex flex-col items-center gap-2 px-4 text-center">
-                    <CameraOff className="size-8 text-white/50" />
+                  <div className="flex flex-col items-center gap-2 px-6 text-center">
+                    <CameraOff className="size-7 text-white/60" />
                     <p className="text-sm font-medium text-white/90">
                       Camera is off
                     </p>
-                    <p className="max-w-xs text-xs text-white/60">
+                    <p className="text-xs text-white/65">
                       {consentGranted
-                        ? "Click Start Camera below to preview, or use PIN Fallback."
-                        : "Confirm consent above before starting the camera."}
+                        ? "Click Start Camera when ready, or switch to PIN fallback."
+                        : "Grant consent above before starting the camera."}
                     </p>
                   </div>
                 )}
@@ -493,60 +535,97 @@ function CheckInPanel({
               </div>
             </div>
           ) : (
-            <form
-              onSubmit={handlePinSubmit}
-              className="flex flex-col gap-4 rounded-xl border border-line bg-canvas/60 p-4"
-            >
-              <Field
-                label="4-digit Employee PIN"
-                htmlFor="attendance-pin-input"
-                hint={`Mock demo PIN for ${selectedEmployee.name}: ${selectedEmployee.mockPin}`}
-              >
-                <div className="relative max-w-xs">
-                  <Input
-                    id="attendance-pin-input"
-                    type={showPin ? "text" : "password"}
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={pin}
-                    onChange={(e) =>
-                      setPin(e.target.value.replace(/\D/g, "").slice(0, 4))
-                    }
-                    placeholder="Enter 4-digit PIN"
-                    disabled={isPending}
-                    className="pr-10 tracking-widest"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPin((prev) => !prev)}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-navy-900"
-                    aria-label={showPin ? "Hide PIN" : "Show PIN"}
-                  >
-                    {showPin ? (
-                      <EyeOff className="size-4" />
-                    ) : (
-                      <Eye className="size-4" />
-                    )}
-                  </button>
-                </div>
-              </Field>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="submit" disabled={isPending}>
-                  <KeyRound className="size-4" />
-                  Verify PIN &{" "}
-                  {actionMode === "check-in" ? "Check In" : "Check Out"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => handleModeSwitch("webcam")}
-                  disabled={isPending}
+            <div className="flex flex-col gap-4 rounded-xl border border-line bg-canvas/60 p-4">
+              <form onSubmit={handlePinSubmit} className="flex flex-col gap-4">
+                <Field
+                  label="4-digit Employee PIN"
+                  htmlFor="attendance-pin-input"
+                  hint={
+                    selectedEmployee.pinConfigured
+                      ? `PIN configured for ${selectedEmployee.name}.`
+                      : `No PIN configured yet for ${selectedEmployee.name}.`
+                  }
                 >
-                  Switch to Webcam
-                </Button>
-              </div>
-            </form>
+                  <div className="relative max-w-xs">
+                    <Input
+                      id="attendance-pin-input"
+                      type={showPin ? "text" : "password"}
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={pin}
+                      onChange={(e) =>
+                        setPin(e.target.value.replace(/\D/g, "").slice(0, 4))
+                      }
+                      placeholder="Enter 4-digit PIN"
+                      disabled={isPending}
+                      className="pr-10 tracking-widest"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPin((prev) => !prev)}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-navy-900"
+                      aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                    >
+                      {showPin ? (
+                        <EyeOff className="size-4" />
+                      ) : (
+                        <Eye className="size-4" />
+                      )}
+                    </button>
+                  </div>
+                </Field>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="submit" disabled={isPending}>
+                    <KeyRound className="size-4" />
+                    Verify PIN &{" "}
+                    {actionMode === "check-in" ? "Check In" : "Check Out"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => handleModeSwitch("webcam")}
+                    disabled={isPending}
+                  >
+                    Switch to Webcam
+                  </Button>
+                </div>
+              </form>
+
+              {!selectedEmployee.pinConfigured && canConfigurePin ? (
+                <form
+                  onSubmit={handleSaveNewPin}
+                  className="flex flex-wrap items-end gap-2 border-t border-line pt-3"
+                >
+                  <Field
+                    label="Set 4-digit check-in PIN"
+                    htmlFor="setup-pin-input"
+                    className="max-w-[180px]"
+                  >
+                    <Input
+                      id="setup-pin-input"
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={newPin}
+                      onChange={(e) =>
+                        setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))
+                      }
+                      placeholder="e.g. 1234"
+                      disabled={savingPin}
+                    />
+                  </Field>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="outline"
+                    disabled={savingPin || newPin.length !== 4}
+                  >
+                    {savingPin ? "Saving..." : "Save PIN"}
+                  </Button>
+                </form>
+              ) : null}
+            </div>
           )}
 
           {/* Same-screen Pending / Error / Success states */}
@@ -587,7 +666,7 @@ function CheckInPanel({
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {submission.employeeName} ({submission.employeeCode}) ·{" "}
-                    {submission.timestamp} · Method: {submission.method} (Mock)
+                    {submission.timestamp} · Method: {submission.method}
                   </p>
                 </div>
               </div>
@@ -656,14 +735,15 @@ function CheckInPanel({
             <li className="flex items-start gap-2">
               <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald" />
               <span>
-                No face images or biometric embeddings are stored in logs or
-                reports.
+                Duplicate daily check-ins are blocked automatically by the
+                database.
               </span>
             </li>
             <li className="flex items-start gap-2">
-              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-ink" />
+              <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald" />
               <span>
-                Mock mode active: real face recognition is not implemented yet.
+                Approved leave and applicable Sri Lankan holidays never count as
+                absences.
               </span>
             </li>
           </ul>

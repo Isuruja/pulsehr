@@ -21,11 +21,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import {
-  attendanceEmployees,
-  type AttendanceStatus,
-  type DailyAttendanceEntry,
-} from "@/lib/mock-attendance"
+import type {
+  AttendanceEmployee,
+  AttendanceRecordItem,
+} from "@/lib/attendance/types"
+import type { AttendanceStatus } from "@/lib/mock-attendance"
 
 const statusTone: Record<AttendanceStatus, "positive" | "neutral" | "danger"> = {
   Present: "positive",
@@ -45,6 +45,7 @@ const statusFilters: Array<"All" | AttendanceStatus> = [
 function AttendanceTable({
   title,
   description,
+  employees,
   records,
   showDateColumn = false,
   dateFilter,
@@ -60,7 +61,8 @@ function AttendanceTable({
 }: {
   title: string
   description: string
-  records: DailyAttendanceEntry[]
+  employees: AttendanceEmployee[]
+  records: AttendanceRecordItem[]
   showDateColumn?: boolean
   dateFilter: string
   onDateFilterChange: (value: string) => void
@@ -118,7 +120,7 @@ function AttendanceTable({
               onChange={(e) => onEmployeeFilterChange(e.target.value)}
             >
               <option value="All">All employees</option>
-              {attendanceEmployees.map((emp) => (
+              {employees.map((emp) => (
                 <option key={emp.employeeCode} value={emp.employeeCode}>
                   {emp.employeeCode} — {emp.name}
                 </option>

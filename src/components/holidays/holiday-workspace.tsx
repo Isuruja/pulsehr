@@ -1,18 +1,26 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useTransition } from "react"
 import {
+  AlertCircle,
   Building2,
   CalendarDays,
   Moon,
   Pencil,
   Plus,
   Power,
+  RefreshCw,
   Search,
   Sparkles,
   X,
 } from "lucide-react"
 import { cn } from "cn"
+import {
+  createHolidayAction,
+  syncSriLankanHolidaysAction,
+  toggleHolidayStatusAction,
+  updateHolidayAction,
+} from "@/app/actions/holiday-management"
 import { PageHeader, SectionLabel } from "@/components/shell/page-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -43,14 +51,9 @@ import {
   availableYears,
   holidayCategories,
   holidayCategoryMeta,
-  initialHolidays,
   type Holiday,
   type HolidayCategory,
 } from "@/lib/mock-holidays"
-
-const TODAY_ISO = "2026-12-06"
-const DEFAULT_YEAR = 2026
-const DEFAULT_MONTH = 11 // December (0-indexed)
 
 function formatShortDate(isoDate: string) {
   const [y, m, d] = isoDate.split("-").map(Number)
@@ -72,10 +75,25 @@ function formatDayBadge(isoDate: string) {
   }
 }
 
-export function HolidayWorkspace() {
+export function HolidayWorkspace({
+  initialHolidays,
+  todayIso,
+  canManageHolidays,
+  initialError,
+}: {
+  initialHolidays: Holiday[]
+  todayIso: string
+  canManageHolidays: boolean
+  initialError?: string | null
+}) {
+  const [defaultYear, defaultMonth] = useMemo(() => {
+    const [y, m] = todayIso.split("-").map(Number)
+    return [y || 2026, (m ? m - 1 : 11)]
+  }, [todayIso])
+
   const [holidays, setHolidays] = useState<Holiday[]>(initialHolidays)
-  const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_YEAR)
-  const [selectedMonth, setSelectedMonth] = useState<number>(DEFAULT_MONTH)
+  const [selectedYear, setSelectedYear] = useState<number>(defaultYear)
+  const [selectedMonth, setSelectedMonth] = useState<number>(defaultMonth)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [categoryFilter, setCategoryFilter] = useState<HolidayCategory | "All">(
     "All"
@@ -85,6 +103,11 @@ export function HolidayWorkspace() {
 
   const [formOpen, setFormOpen] = useState(false)
   const [editingHoliday, setEditingHoliday] = useState<Holiday | null>(null)
+  const [feedback, setFeedback] = useState<{
+    type: "error" | "success"
+    message: string
+  } | null>(initialError ? { type: "error", message: initialError } : null)
+  const [isPending, startTransition] = useTransition()
 
   const yearOptions = useMemo(() => {
     const years = new Set<number>(availableYears)
@@ -167,12 +190,13 @@ export function HolidayWorkspace() {
   }
 
   function handleJumpToday() {
-    setSelectedYear(DEFAULT_YEAR)
-    setSelectedMonth(DEFAULT_MONTH)
-    setSelectedDate(TODAY_ISO)
+    setSelectedYear(defaultYear)
+    setSelectedMonth(defaultMonth)
+    setSelectedDate(todayIso)
   }
 
   function openAddModal(dateOverride?: string) {
+    if (!canManageHolidays) return
     setEditingHoliday(null)
     if (dateOverride) {
       setSelectedDate(dateOverride)
@@ -181,61 +205,106 @@ export function HolidayWorkspace() {
   }
 
   function openEditModal(holiday: Holiday) {
+    if (!canManageHolidays) return
     setEditingHoliday(holiday)
     setFormOpen(true)
   }
 
   function handleFormSubmit(values: HolidayFormValues) {
-    if (editingHoliday) {
-      setHolidays((prev) =>
-        prev.map((item) =>
-          item.id === editingHoliday.id
-            ? {
-                ...item,
-                name: values.name,
-                date: values.date,
-                category: values.category,
-                scope: values.scope,
-                excludeFromAbsence: values.excludeFromAbsence,
-                description: values.description || undefined,
-              }
-            : item
+    setFeedback(null)
+    startTransition(async () => {
+      if (editingHoliday) {
+        const res = await updateHolidayAction({
+          id: editingHoliday.id,
+          name: values.name,
+          date: values.date,
+          category: values.category,
+          scope: values.scope,
+          excludeFromAbsence: values.excludeFromAbsence,
+          description: values.description,
+        })
+        if (!res.ok) {
+          setFeedback({ type: "error", message: res.error })
+          return
+        }
+        setHolidays((prev) =>
+          prev.map((item) => (item.id === res.data.id ? res.data : item))
         )
-      )
-    } else {
-      const newHoliday: Holiday = {
-        id: `hol-${Date.now()}`,
-        name: values.name,
-        date: values.date,
-        category: values.category,
-        scope: values.scope,
-        excludeFromAbsence: values.excludeFromAbsence,
-        status: "Active",
-        description: values.description || undefined,
+        setFeedback({
+          type: "success",
+          message: `Updated "${res.data.name}".`,
+        })
+      } else {
+        const res = await createHolidayAction({
+          name: values.name,
+          date: values.date,
+          category: values.category,
+          scope: values.scope,
+          excludeFromAbsence: values.excludeFromAbsence,
+          description: values.description,
+        })
+        if (!res.ok) {
+          setFeedback({ type: "error", message: res.error })
+          return
+        }
+        setHolidays((prev) => [...prev, res.data])
+        const [y, m] = values.date.split("-").map(Number)
+        if (!Number.isNaN(y) && !Number.isNaN(m)) {
+          setSelectedYear(y)
+          setSelectedMonth(m - 1)
+          setSelectedDate(values.date)
+        }
+        setFeedback({
+          type: "success",
+          message: `Added "${res.data.name}" to the holiday calendar.`,
+        })
       }
-      setHolidays((prev) => [...prev, newHoliday])
-      const [y, m] = values.date.split("-").map(Number)
-      if (!Number.isNaN(y) && !Number.isNaN(m)) {
-        setSelectedYear(y)
-        setSelectedMonth(m - 1)
-        setSelectedDate(values.date)
-      }
-    }
-    setFormOpen(false)
-    setEditingHoliday(null)
+      setFormOpen(false)
+      setEditingHoliday(null)
+    })
   }
 
   function handleToggleStatus(holiday: Holiday) {
-    setHolidays((prev) =>
-      prev.map((item) =>
-        item.id === holiday.id
-          ? {
-              ...item,
-              status: item.status === "Active" ? "Inactive" : "Active",
-            }
-          : item
+    if (!canManageHolidays) return
+    setFeedback(null)
+    const nextStatus = holiday.status === "Active" ? "Inactive" : "Active"
+    startTransition(async () => {
+      const res = await toggleHolidayStatusAction({
+        id: holiday.id,
+        nextStatus,
+      })
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error })
+        return
+      }
+      setHolidays((prev) =>
+        prev.map((item) => (item.id === res.data.id ? res.data : item))
       )
-    )
+      setFeedback({
+        type: "success",
+        message: `"${res.data.name}" marked ${res.data.status}.`,
+      })
+    })
+  }
+
+  function handleSyncSriLankanCalendar() {
+    if (!canManageHolidays) return
+    setFeedback(null)
+    startTransition(async () => {
+      const res = await syncSriLankanHolidaysAction(selectedYear)
+      if (!res.ok) {
+        setFeedback({ type: "error", message: res.error })
+        return
+      }
+      setHolidays(res.data.holidays)
+      setFeedback({
+        type: "success",
+        message:
+          res.data.insertedCount > 0
+            ? `Synced ${res.data.insertedCount} Sri Lankan statutory/Poya holiday(s) for ${selectedYear}.`
+            : `All standard Sri Lankan holidays for ${selectedYear} are already configured.`,
+      })
+    })
   }
 
   const defaultModalDate =
@@ -254,12 +323,55 @@ export function HolidayWorkspace() {
         title="Holiday Calendar"
         description="Sri Lankan public holidays, Poya days, festivals, and company closures excluded from absence calculations."
         action={
-          <Button type="button" onClick={() => openAddModal()}>
-            <Plus />
-            Add holiday
-          </Button>
+          canManageHolidays ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleSyncSriLankanCalendar}
+                disabled={isPending}
+              >
+                <RefreshCw className={cn("size-4", isPending && "animate-spin")} />
+                Sync Sri Lankan Holidays
+              </Button>
+              <Button
+                type="button"
+                onClick={() => openAddModal()}
+                disabled={isPending}
+              >
+                <Plus />
+                Add holiday
+              </Button>
+            </div>
+          ) : undefined
         }
       />
+
+      {feedback ? (
+        <div
+          role={feedback.type === "error" ? "alert" : "status"}
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm",
+            feedback.type === "error"
+              ? "border-destructive/30 bg-destructive/5 text-destructive"
+              : "border-emerald/30 bg-emerald/10 text-emerald-hover"
+          )}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === "error" ? (
+              <AlertCircle className="size-4 shrink-0" />
+            ) : null}
+            {feedback.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-xs underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
       {/* Year summary KPI strip */}
       <section aria-label={`${selectedYear} holiday summary`}>
@@ -411,7 +523,7 @@ export function HolidayWorkspace() {
           <MonthlyCalendar
             year={selectedYear}
             month={selectedMonth}
-            todayIso={TODAY_ISO}
+            todayIso={todayIso}
             selectedDate={selectedDate}
             holidays={filteredYearHolidays}
             onSelectDate={(iso) =>
@@ -455,7 +567,7 @@ export function HolidayWorkspace() {
             </CardHeader>
 
             <CardContent className="flex flex-col gap-3 p-4">
-              {selectedDate ? (
+              {selectedDate && canManageHolidays ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -545,28 +657,32 @@ export function HolidayWorkspace() {
                                   : ""}
                               </Status>
 
-                              <div className="flex items-center gap-1">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="xs"
-                                  onClick={() => openEditModal(holiday)}
-                                >
-                                  <Pencil />
-                                  Edit
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="xs"
-                                  onClick={() => handleToggleStatus(holiday)}
-                                >
-                                  <Power />
-                                  {holiday.status === "Active"
-                                    ? "Deactivate"
-                                    : "Activate"}
-                                </Button>
-                              </div>
+                              {canManageHolidays ? (
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    disabled={isPending}
+                                    onClick={() => openEditModal(holiday)}
+                                  >
+                                    <Pencil />
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    disabled={isPending}
+                                    onClick={() => handleToggleStatus(holiday)}
+                                  >
+                                    <Power />
+                                    {holiday.status === "Active"
+                                      ? "Deactivate"
+                                      : "Activate"}
+                                  </Button>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
                         </div>
@@ -659,27 +775,35 @@ export function HolidayWorkspace() {
                           </Status>
                         </TableCell>
                         <TableCell className="pr-5 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => openEditModal(holiday)}
-                            >
-                              <Pencil />
-                              Edit
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleToggleStatus(holiday)}
-                            >
-                              {holiday.status === "Active"
-                                ? "Deactivate"
-                                : "Activate"}
-                            </Button>
-                          </div>
+                          {canManageHolidays ? (
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={isPending}
+                                onClick={() => openEditModal(holiday)}
+                              >
+                                <Pencil />
+                                Edit
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={isPending}
+                                onClick={() => handleToggleStatus(holiday)}
+                              >
+                                {holiday.status === "Active"
+                                  ? "Deactivate"
+                                  : "Activate"}
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              View only
+                            </span>
+                          )}
                         </TableCell>
                       </TableRow>
                     )
