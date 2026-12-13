@@ -1,10 +1,10 @@
 import { CalendarCheck2, Clock, HeartPulse, Umbrella } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
-  leaveTypeMeta,
+  LEAVE_TYPE_META,
   type EmployeeLeaveProfile,
   type PaidLeaveType,
-} from "@/lib/mock-leave"
+} from "@/lib/leave/types"
 
 const balanceIcons: Record<PaidLeaveType, typeof Umbrella> = {
   "Annual Leave": Umbrella,
@@ -104,7 +104,7 @@ export function LeaveBalanceCards({
             <span className="text-xs text-muted-foreground">Unpaid</span>
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            {leaveTypeMeta["No-Pay Leave"].description}
+            {LEAVE_TYPE_META["No-Pay Leave"].description}
           </p>
         </CardContent>
       </Card>

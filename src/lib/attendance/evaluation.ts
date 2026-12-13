@@ -160,6 +160,9 @@ export function buildDailyAttendanceEntries({
     if (existing) {
       // Ensure approved leave / applicable holiday never shows as Absent
       if (existing.status === "Absent") {
+        if (applicableHoliday) {
+          continue
+        }
         if (approvedLeave) {
           result.push({
             ...existing,
@@ -168,15 +171,23 @@ export function buildDailyAttendanceEntries({
           })
           continue
         }
-        if (applicableHoliday) {
-          continue
-        }
       }
       result.push(existing)
       continue
     }
 
     if (emp.status !== "Active" || emp.startDate > dateIso) {
+      continue
+    }
+
+    if (applicableHoliday) {
+      // Applicable Sri Lankan holiday does NOT count as employee absence or leave
+      continue
+    }
+
+    const schedule = resolveEmployeeSchedule(emp, schedules)
+    if (!isScheduledWorkDay(dateIso, schedule)) {
+      // Non-working day per work schedule does NOT count as absence or leave
       continue
     }
 
@@ -198,21 +209,10 @@ export function buildDailyAttendanceEntries({
         workMinutes: null,
         method: "—",
         status: "On Leave",
-        isHolidayExcluded: Boolean(applicableHoliday),
+        isHolidayExcluded: false,
         isSynthetic: true,
         note: approvedLeave.leaveType,
       })
-      continue
-    }
-
-    if (applicableHoliday) {
-      // Applicable Sri Lankan holiday does NOT count as employee absence
-      continue
-    }
-
-    const schedule = resolveEmployeeSchedule(emp, schedules)
-    if (!isScheduledWorkDay(dateIso, schedule)) {
-      // Non-working day per work schedule does NOT count as absence
       continue
     }
 

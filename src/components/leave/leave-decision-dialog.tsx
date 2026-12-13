@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
-import type { LeaveRequest } from "@/lib/mock-leave"
+import type { LeaveRequestItem } from "@/lib/leave/types"
 
 export function LeaveDecisionDialog({
   request,
@@ -14,23 +14,29 @@ export function LeaveDecisionDialog({
   onClose,
   onConfirm,
 }: {
-  request: LeaveRequest | null
+  request: LeaveRequestItem | null
   decision: "Approved" | "Rejected" | null
   onClose: () => void
-  onConfirm: (requestId: string, decision: "Approved" | "Rejected", note: string) => void
+  onConfirm: (
+    requestId: string,
+    decision: "Approved" | "Rejected",
+    note: string
+  ) => Promise<string | null>
 }) {
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const open = Boolean(request && decision)
 
   const handleClose = () => {
+    if (isSubmitting) return
     setNote("")
     setError(null)
     onClose()
   }
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!request || !decision) return
 
@@ -39,7 +45,16 @@ export function LeaveDecisionDialog({
       return
     }
 
-    onConfirm(request.id, decision, note.trim())
+    setIsSubmitting(true)
+    setError(null)
+    const serverError = await onConfirm(request.id, decision, note.trim())
+    setIsSubmitting(false)
+
+    if (serverError) {
+      setError(serverError)
+      return
+    }
+
     setNote("")
     setError(null)
     onClose()
@@ -100,6 +115,7 @@ export function LeaveDecisionDialog({
                 setNote(e.target.value)
                 setError(null)
               }}
+              disabled={isSubmitting}
             />
           </Field>
 
@@ -110,14 +126,24 @@ export function LeaveDecisionDialog({
           ) : null}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-4">
-            <Button type="button" variant="outline" onClick={handleClose}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={isSubmitting}
+            >
               Cancel
             </Button>
             <Button
               type="submit"
               variant={decision === "Rejected" ? "destructive" : "default"}
+              disabled={isSubmitting}
             >
-              {decision === "Approved" ? "Confirm approval" : "Confirm rejection"}
+              {isSubmitting
+                ? "Saving..."
+                : decision === "Approved"
+                ? "Confirm approval"
+                : "Confirm rejection"}
             </Button>
           </div>
         </form>

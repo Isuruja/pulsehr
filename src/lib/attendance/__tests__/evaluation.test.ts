@@ -218,3 +218,49 @@ test("recorded Absent status is normalized if approved leave or holiday applies"
   }]))
   assert.equal(findApplicableHoliday("2026-12-08", "Colombo HQ", []), null)
 })
+
+test("approved leave spanning a Sri Lankan holiday treats holiday as holiday, not leave or absence", () => {
+  const holidays: Holiday[] = [
+    {
+      id: "hol-poya",
+      name: "Unduvap Full Moon Poya Day",
+      date: "2026-12-23",
+      category: "Poya Day",
+      scope: "All Staff",
+      excludeFromAbsence: true,
+      status: "Active",
+    },
+  ]
+
+  const approvedLeaves: ApprovedLeaveSpan[] = [
+    {
+      id: "lv-span",
+      employeeId: "emp-1",
+      leaveType: "Annual Leave",
+      startDate: "2026-12-22",
+      endDate: "2026-12-24",
+    },
+  ]
+
+  const holidayEntry = buildDailyAttendanceEntries({
+    dateIso: "2026-12-23", // Wednesday Poya Day
+    todayIso: "2026-12-25",
+    employees: [employees[0]],
+    recordedEntries: [],
+    schedules: [defaultSchedule],
+    holidays,
+    approvedLeaves,
+  })
+  assert.equal(holidayEntry.length, 0)
+
+  const leaveEntry = buildDailyAttendanceEntries({
+    dateIso: "2026-12-24", // Thursday working day
+    todayIso: "2026-12-25",
+    employees: [employees[0]],
+    recordedEntries: [],
+    schedules: [defaultSchedule],
+    holidays,
+    approvedLeaves,
+  })
+  assert.equal(leaveEntry[0]?.status, "On Leave")
+})
