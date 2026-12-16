@@ -29,7 +29,9 @@ interface EmployeeRow {
 interface CredentialMetaRow {
   employee_id: string
   pin_hash: string | null
+  pin_locked_until: string | null
   face_consent_given: boolean
+  face_enrolled_at: string | null
 }
 
 interface AttendanceDbRow {
@@ -191,7 +193,9 @@ export async function loadAttendanceWorkspaceData(
     await Promise.all([
       supabase
         .from("employee_check_in_credentials")
-        .select("employee_id, pin_hash, face_consent_given")
+        .select(
+          "employee_id, pin_hash, pin_locked_until, face_consent_given, face_enrolled_at"
+        )
         .in("employee_id", employeeIds)
         .returns<CredentialMetaRow[]>(),
       supabase
@@ -231,7 +235,9 @@ export async function loadAttendanceWorkspaceData(
       startDate: row.start_date,
       workScheduleId: row.work_schedule_id,
       pinConfigured: Boolean(cred?.pin_hash),
+      pinLockedUntil: cred?.pin_locked_until ?? null,
       faceConsentGiven: Boolean(cred?.face_consent_given),
+      faceEnrolled: Boolean(cred?.face_consent_given && cred?.face_enrolled_at),
     }
   })
 

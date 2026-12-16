@@ -28,7 +28,9 @@ export interface AttendanceEmployee {
   startDate: string
   workScheduleId: string | null
   pinConfigured: boolean
+  pinLockedUntil?: string | null
   faceConsentGiven: boolean
+  faceEnrolled?: boolean
 }
 
 export interface ApprovedLeaveSpan {

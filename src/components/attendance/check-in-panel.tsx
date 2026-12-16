@@ -15,9 +15,17 @@ import {
   ShieldCheck,
 } from "lucide-react"
 import {
+  enrollFaceTemplateAction,
+  issueFaceChallengeAction,
   recordAttendanceAction,
+  saveFaceConsentAction,
   setEmployeePinAction,
 } from "@/app/actions/attendance-management"
+import type { FaceChallengeType } from "@/lib/attendance/biometrics"
+import {
+  captureFaceBurst,
+  getChallengeInstruction,
+} from "@/lib/attendance/face-capture"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -60,6 +68,7 @@ function CheckInPanel({
   onRecordSuccess,
   onPinConfigured,
   onConsentSaved,
+  onFaceEnrolled,
   onViewDailyLog,
 }: {
   employees: AttendanceEmployee[]
@@ -68,7 +77,8 @@ function CheckInPanel({
   currentEmployeeId: string | null
   onRecordSuccess: (record: AttendanceRecordItem) => void
   onPinConfigured: (employeeId: string) => void
-  onConsentSaved: (employeeId: string) => void
+  onConsentSaved: (employeeId: string, granted: boolean) => void
+  onFaceEnrolled: (employeeId: string) => void
   onViewDailyLog?: () => void
 }) {
   const activeEmployees = employees.filter((e) => e.status === "Active")
@@ -93,8 +103,13 @@ function CheckInPanel({
     Boolean(selectedEmployee?.faceConsentGiven)
   )
   const [cameraActive, setCameraActive] = useState(false)
-  const [cameraSimulated, setCameraSimulated] = useState(false)
   const [cameraNotice, setCameraNotice] = useState<string | null>(null)
+  const [activeChallenge, setActiveChallenge] = useState<{
+    challengeId: string
+    nonce: string
+    challengeType: FaceChallengeType
+  } | null>(null)
+  const [capturingBurst, setCapturingBurst] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
@@ -127,7 +142,8 @@ function CheckInPanel({
       videoRef.current.srcObject = null
     }
     setCameraActive(false)
-    setCameraSimulated(false)
+    setActiveChallenge(null)
+    setCapturingBurst(false)
   }
 
   useEffect(() => {
@@ -162,52 +178,97 @@ function CheckInPanel({
   }
 
   async function handleStartCamera() {
-    if (!consentGranted) return
+    if (!consentGranted || !selectedEmployee) return
     setSubmission({ status: "idle" })
     setCameraNotice(null)
 
     if (
-      typeof navigator !== "undefined" &&
-      navigator.mediaDevices &&
-      navigator.mediaDevices.getUserMedia
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
     ) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user" },
-          audio: false,
-        })
-        streamRef.current = stream
-        setCameraActive(true)
-        setCameraSimulated(false)
-        requestAnimationFrame(() => {
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream
-          }
-        })
-        return
-      } catch {
-        setCameraNotice(
-          "Camera access was unavailable or denied. Switch to PIN fallback or retry camera permission."
-        )
-      }
-    } else {
       setCameraNotice(
         "Browser camera API is unavailable in this environment. Switch to PIN fallback."
       )
+      return
     }
 
-    setCameraActive(true)
-    setCameraSimulated(true)
+    try {
+      // If already enrolled, request a server-issued single-use liveness challenge
+      if (selectedEmployee.faceEnrolled) {
+        const challengeRes = await issueFaceChallengeAction({
+          employeeId: selectedEmployee.id,
+        })
+        if (!challengeRes.ok) {
+          setSubmission({ status: "error", message: challengeRes.error })
+          return
+        }
+        setActiveChallenge({
+          challengeId: challengeRes.data.challengeId,
+          nonce: challengeRes.data.nonce,
+          challengeType: challengeRes.data.challengeType,
+        })
+      } else {
+        setActiveChallenge(null)
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      })
+      streamRef.current = stream
+      setCameraActive(true)
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+        }
+      })
+    } catch {
+      setActiveChallenge(null)
+      setCameraNotice(
+        "Camera access was unavailable or denied. Switch to PIN fallback or retry camera permission."
+      )
+    }
   }
 
-  async function submitVerification(method: "Face" | "PIN", pinValue?: string) {
+  async function handleConsentToggle(checked: boolean) {
+    setConsentGranted(checked)
+    if (!checked) {
+      stopCamera()
+    }
+    if (!selectedEmployee) return
+
+    const res = await saveFaceConsentAction({
+      employeeId: selectedEmployee.id,
+      granted: checked,
+    })
+    if (!res.ok) {
+      setSubmission({ status: "error", message: res.error })
+      setConsentGranted(!checked)
+      return
+    }
+    onConsentSaved(selectedEmployee.id, checked)
+  }
+
+  async function submitVerification(
+    method: "Face" | "PIN",
+    options?: {
+      pinValue?: string
+      facePayload?: {
+        challengeId: string
+        nonce: string
+        embedding: number[]
+        liveness: Awaited<ReturnType<typeof captureFaceBurst>>["liveness"]
+      }
+    }
+  ) {
     if (!selectedEmployee) return
 
     setSubmission({
       status: "pending",
       message:
         method === "Face"
-          ? "Recording attendance with Supabase..."
+          ? "Verifying face template & recording attendance..."
           : "Verifying PIN and recording attendance...",
     })
 
@@ -215,8 +276,12 @@ function CheckInPanel({
       employeeId: selectedEmployee.id,
       action: actionMode,
       method,
-      pin: pinValue,
+      pin: options?.pinValue,
       consentGranted,
+      challengeId: options?.facePayload?.challengeId,
+      nonce: options?.facePayload?.nonce,
+      embedding: options?.facePayload?.embedding,
+      liveness: options?.facePayload?.liveness,
     })
 
     if (!res.ok) {
@@ -227,9 +292,6 @@ function CheckInPanel({
       return
     }
 
-    if (method === "Face" && consentGranted) {
-      onConsentSaved(selectedEmployee.id)
-    }
     onRecordSuccess(res.data)
     setPin("")
     setSubmission({
@@ -243,9 +305,94 @@ function CheckInPanel({
     })
   }
 
-  function handleWebcamCapture() {
-    stopCamera()
-    void submitVerification("Face")
+  async function handleEnrollFace() {
+    if (!selectedEmployee || !videoRef.current || !consentGranted) return
+    setCapturingBurst(true)
+    setSubmission({
+      status: "pending",
+      message: "Capturing live frames for encrypted face enrollment...",
+    })
+
+    try {
+      const captured = await captureFaceBurst(videoRef.current, "blink")
+      stopCamera()
+
+      const res = await enrollFaceTemplateAction({
+        employeeId: selectedEmployee.id,
+        consentGranted,
+        embedding: captured.embedding,
+        liveness: {
+          frameCount: captured.liveness.frameCount,
+          motionScore: captured.liveness.motionScore,
+          qualityPassed: captured.liveness.qualityPassed,
+        },
+      })
+
+      if (!res.ok) {
+        setSubmission({ status: "error", message: res.error })
+        return
+      }
+
+      onFaceEnrolled(selectedEmployee.id)
+      setSubmission({ status: "idle" })
+      setCameraNotice(
+        "Face template enrolled securely. Click Start Camera to verify and check in."
+      )
+    } catch (err) {
+      stopCamera()
+      setSubmission({
+        status: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Unable to capture face enrollment.",
+      })
+    } finally {
+      setCapturingBurst(false)
+    }
+  }
+
+  async function handleWebcamCapture() {
+    if (!videoRef.current || !activeChallenge) {
+      setSubmission({
+        status: "error",
+        message:
+          "Active liveness challenge is missing. Restart the camera or use PIN fallback.",
+      })
+      return
+    }
+
+    setCapturingBurst(true)
+    setSubmission({
+      status: "pending",
+      message: "Running live liveness & face verification...",
+    })
+
+    try {
+      const captured = await captureFaceBurst(
+        videoRef.current,
+        activeChallenge.challengeType
+      )
+      const challengePayload = {
+        challengeId: activeChallenge.challengeId,
+        nonce: activeChallenge.nonce,
+        embedding: captured.embedding,
+        liveness: captured.liveness,
+      }
+      stopCamera()
+      await submitVerification("Face", { facePayload: challengePayload })
+    } catch (err) {
+      stopCamera()
+      setSubmission({
+        status: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Webcam verification failed. Try again or switch to PIN.",
+      })
+    } finally {
+      setCapturingBurst(false)
+    }
   }
 
   function handlePinSubmit(e: React.FormEvent) {
@@ -258,7 +405,7 @@ function CheckInPanel({
       })
       return
     }
-    void submitVerification("PIN", trimmed)
+    void submitVerification("PIN", { pinValue: trimmed })
   }
 
   async function handleSaveNewPin(e: React.FormEvent) {
@@ -432,14 +579,8 @@ function CheckInPanel({
                 <input
                   type="checkbox"
                   checked={consentGranted}
-                  onChange={(e) => {
-                    const checked = e.target.checked
-                    setConsentGranted(checked)
-                    if (!checked) {
-                      stopCamera()
-                    }
-                  }}
-                  disabled={isPending}
+                  onChange={(e) => void handleConsentToggle(e.target.checked)}
+                  disabled={isPending || capturingBurst}
                   className="mt-0.5 size-4 rounded border-line accent-emerald"
                 />
                 <span className="text-navy-900">
@@ -452,8 +593,23 @@ function CheckInPanel({
                 </span>
               </label>
 
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  {selectedEmployee.faceEnrolled
+                    ? "Encrypted face template enrolled."
+                    : "Face template not enrolled yet — start camera to enroll."}
+                </span>
+              </div>
+
+              {cameraActive && activeChallenge ? (
+                <div className="rounded-lg border border-emerald/40 bg-emerald/10 px-3 py-2 text-xs font-medium text-navy-900">
+                  Liveness check:{" "}
+                  {getChallengeInstruction(activeChallenge.challengeType)}
+                </div>
+              ) : null}
+
               <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-line bg-navy-950/95 text-white">
-                {cameraActive && !cameraSimulated ? (
+                {cameraActive ? (
                   <video
                     ref={videoRef}
                     autoPlay
@@ -461,17 +617,6 @@ function CheckInPanel({
                     muted
                     className="size-full object-cover"
                   />
-                ) : cameraActive && cameraSimulated ? (
-                  <div className="flex flex-col items-center gap-2 px-6 text-center">
-                    <ShieldCheck className="size-8 text-emerald" />
-                    <p className="text-sm font-medium">
-                      Camera hardware unavailable — ready to confirm
-                    </p>
-                    <p className="text-xs text-white/70">
-                      Click Capture below to record verified attendance or switch
-                      to PIN.
-                    </p>
-                  </div>
                 ) : (
                   <div className="flex flex-col items-center gap-2 px-6 text-center">
                     <CameraOff className="size-7 text-white/60" />
@@ -480,7 +625,9 @@ function CheckInPanel({
                     </p>
                     <p className="text-xs text-white/65">
                       {consentGranted
-                        ? "Click Start Camera when ready, or switch to PIN fallback."
+                        ? selectedEmployee.faceEnrolled
+                          ? "Click Start Camera for liveness & face verification, or switch to PIN fallback."
+                          : "Click Start Camera to enroll your encrypted face template, or switch to PIN fallback."
                         : "Grant consent above before starting the camera."}
                     </p>
                   </div>
@@ -496,27 +643,41 @@ function CheckInPanel({
                   <Button
                     type="button"
                     onClick={handleStartCamera}
-                    disabled={!consentGranted || isPending}
+                    disabled={!consentGranted || isPending || capturingBurst}
                   >
                     <Camera className="size-4" />
-                    Start Camera
+                    {selectedEmployee.faceEnrolled
+                      ? "Start Camera"
+                      : "Start Camera to Enroll"}
                   </Button>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      onClick={handleWebcamCapture}
-                      disabled={isPending}
-                    >
-                      <ShieldCheck className="size-4" />
-                      Capture &{" "}
-                      {actionMode === "check-in" ? "Check In" : "Check Out"}
-                    </Button>
+                    {selectedEmployee.faceEnrolled ? (
+                      <Button
+                        type="button"
+                        onClick={handleWebcamCapture}
+                        disabled={isPending || capturingBurst}
+                      >
+                        <ShieldCheck className="size-4" />
+                        {capturingBurst
+                          ? "Verifying..."
+                          : `Verify & ${actionMode === "check-in" ? "Check In" : "Check Out"}`}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        onClick={handleEnrollFace}
+                        disabled={isPending || capturingBurst}
+                      >
+                        <ShieldCheck className="size-4" />
+                        {capturingBurst ? "Enrolling..." : "Enroll Face"}
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
                       onClick={stopCamera}
-                      disabled={isPending}
+                      disabled={isPending || capturingBurst}
                     >
                       Stop Camera
                     </Button>
@@ -527,7 +688,7 @@ function CheckInPanel({
                   type="button"
                   variant="ghost"
                   onClick={() => handleModeSwitch("pin")}
-                  disabled={isPending}
+                  disabled={isPending || capturingBurst}
                 >
                   <KeyRound className="size-4" />
                   Use PIN instead
@@ -660,6 +821,7 @@ function CheckInPanel({
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald" />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">
+                    Verified Successfully!{" "}
                     {submission.action === "check-in"
                       ? "Check-in confirmed"
                       : "Check-out confirmed"}

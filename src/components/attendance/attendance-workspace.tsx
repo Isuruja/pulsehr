@@ -198,10 +198,26 @@ function AttendanceWorkspace({
     )
   }
 
-  function handleConsentSaved(employeeId: string) {
+  function handleConsentSaved(employeeId: string, granted: boolean) {
     setEmployees((prev) =>
       prev.map((e) =>
-        e.id === employeeId ? { ...e, faceConsentGiven: true } : e
+        e.id === employeeId
+          ? {
+              ...e,
+              faceConsentGiven: granted,
+              faceEnrolled: granted ? e.faceEnrolled : false,
+            }
+          : e
+      )
+    )
+  }
+
+  function handleFaceEnrolled(employeeId: string) {
+    setEmployees((prev) =>
+      prev.map((e) =>
+        e.id === employeeId
+          ? { ...e, faceConsentGiven: true, faceEnrolled: true }
+          : e
       )
     )
   }
@@ -329,6 +345,7 @@ function AttendanceWorkspace({
           onRecordSuccess={handleRecordSuccess}
           onPinConfigured={handlePinConfigured}
           onConsentSaved={handleConsentSaved}
+          onFaceEnrolled={handleFaceEnrolled}
           onViewDailyLog={() => {
             setDailyDate(todayIso)
             setActiveTab("daily")

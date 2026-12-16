@@ -5,6 +5,21 @@ import { revalidatePath } from "next/cache"
 import { hasCapability } from "@/lib/auth/permissions"
 import { requireApiAuth } from "@/lib/auth/server"
 import { toActionError, type ActionResult } from "@/lib/auth/action-result"
+import {
+  cosineSimilarity,
+  decryptFaceTemplate,
+  encryptFaceTemplate,
+  FACE_EMBEDDING_VERSION,
+  FACE_SIMILARITY_THRESHOLD,
+  type FaceChallengeType,
+  type LivenessTelemetry,
+  MAX_PIN_FAILED_ATTEMPTS,
+  MIN_LIVENESS_FRAMES,
+  MIN_LIVENESS_MOTION_SCORE,
+  PIN_LOCKOUT_MINUTES,
+  validateEmbeddingVector,
+  validateLivenessTelemetry,
+} from "@/lib/attendance/biometrics"
 import { evaluateCheckInStatus, resolveEmployeeSchedule } from "@/lib/attendance/evaluation"
 import { formatColomboTime, formatWorkMinutes } from "@/lib/attendance/queries"
 import { loadWorkSchedules } from "@/lib/attendance/schedules"
@@ -146,6 +161,8 @@ export async function setEmployeePinAction(input: {
           employee_id: emp.id,
           pin_hash: hashPin(trimmed),
           pin_updated_at: new Date().toISOString(),
+          pin_failed_attempts: 0,
+          pin_locked_until: null,
         },
         { onConflict: "employee_id" }
       )
@@ -187,18 +204,32 @@ export async function saveFaceConsentAction(input: {
     }
 
     const nowIso = new Date().toISOString()
-    const { error } = await supabase
-      .from("employee_check_in_credentials")
-      .upsert(
-        {
-          employee_id: emp.id,
-          face_consent_given: input.granted,
-          face_consent_at: input.granted ? nowIso : null,
-          face_consent_revoked_at: input.granted ? null : nowIso,
-          face_template_encrypted: input.granted ? undefined : null,
-        },
-        { onConflict: "employee_id" }
-      )
+    const { error } = input.granted
+      ? await supabase
+          .from("employee_check_in_credentials")
+          .upsert(
+            {
+              employee_id: emp.id,
+              face_consent_given: true,
+              face_consent_at: nowIso,
+              face_consent_revoked_at: null,
+            },
+            { onConflict: "employee_id" }
+          )
+      : await supabase
+          .from("employee_check_in_credentials")
+          .upsert(
+            {
+              employee_id: emp.id,
+              face_consent_given: false,
+              face_consent_at: null,
+              face_consent_revoked_at: nowIso,
+              face_embedding_version: null,
+              face_template_encrypted: null,
+              face_enrolled_at: null,
+            },
+            { onConflict: "employee_id" }
+          )
 
     if (error) {
       return { ok: false, error: error.message, status: 403 }
@@ -211,12 +242,201 @@ export async function saveFaceConsentAction(input: {
   }
 }
 
+const CHALLENGE_TYPES: FaceChallengeType[] = [
+  "blink",
+  "turn-left",
+  "turn-right",
+  "nod",
+]
+
+export async function issueFaceChallengeAction(input: {
+  employeeId: string
+}): Promise<
+  ActionResult<{
+    challengeId: string
+    nonce: string
+    challengeType: FaceChallengeType
+    expiresAt: string
+  }>
+> {
+  try {
+    const { user, supabase } = await requireApiAuth()
+
+    const { data: employee, error: empError } = await supabase
+      .from("employees")
+      .select(
+        "id, profile_id, employee_code, full_name, department, job_title, location, status, work_schedule_id"
+      )
+      .eq("id", input.employeeId)
+      .maybeSingle<TargetEmployeeRow>()
+
+    if (empError || !employee) {
+      return { ok: false, error: "Employee not found.", status: 400 }
+    }
+
+    if (!canRecordForEmployee(user, employee)) {
+      return {
+        ok: false,
+        error: "You do not have permission to verify attendance for this employee.",
+        status: 403,
+      }
+    }
+
+    if (employee.status !== "Active") {
+      return {
+        ok: false,
+        error: `${employee.full_name} is inactive.`,
+        status: 400,
+      }
+    }
+
+    const nonce = crypto.randomBytes(16).toString("hex")
+    const challengeType =
+      CHALLENGE_TYPES[crypto.randomInt(0, CHALLENGE_TYPES.length)]
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
+
+    const { data: created, error } = await supabase
+      .from("face_verification_challenges")
+      .insert({
+        employee_id: employee.id,
+        issued_by: user.id,
+        nonce,
+        challenge_type: challengeType,
+        expires_at: expiresAt,
+      })
+      .select("id")
+      .single<{ id: string }>()
+
+    if (error || !created) {
+      return {
+        ok: false,
+        error: error?.message ?? "Unable to issue liveness challenge.",
+        status: 400,
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        challengeId: created.id,
+        nonce,
+        challengeType,
+        expiresAt,
+      },
+    }
+  } catch (err) {
+    return toActionError(err)
+  }
+}
+
+export async function enrollFaceTemplateAction(input: {
+  employeeId: string
+  consentGranted: boolean
+  embedding: number[]
+  liveness: {
+    frameCount: number
+    motionScore: number
+    qualityPassed: boolean
+  }
+}): Promise<ActionResult<{ faceEnrolled: boolean }>> {
+  try {
+    const { user, supabase } = await requireApiAuth()
+
+    if (!input.consentGranted) {
+      return {
+        ok: false,
+        error: "Explicit consent is required before enrolling a face template.",
+        status: 400,
+      }
+    }
+
+    const { data: emp } = await supabase
+      .from("employees")
+      .select("id, profile_id, status")
+      .eq("id", input.employeeId)
+      .maybeSingle<{ id: string; profile_id: string | null; status: string }>()
+
+    if (!emp) {
+      return { ok: false, error: "Employee not found.", status: 400 }
+    }
+
+    if (emp.status !== "Active") {
+      return { ok: false, error: "Employee is inactive.", status: 400 }
+    }
+
+    if (user.role !== "Admin" && emp.profile_id !== user.id) {
+      return {
+        ok: false,
+        error: "Only the employee or an Admin can enroll face verification.",
+        status: 403,
+      }
+    }
+
+    if (
+      !input.liveness?.qualityPassed ||
+      input.liveness.frameCount < MIN_LIVENESS_FRAMES ||
+      input.liveness.motionScore < MIN_LIVENESS_MOTION_SCORE
+    ) {
+      return {
+        ok: false,
+        error:
+          "Live webcam quality and motion checks failed during enrollment. Ensure good lighting and slight natural movement.",
+        status: 400,
+      }
+    }
+
+    const normalized = validateEmbeddingVector(input.embedding)
+    if (!normalized) {
+      return {
+        ok: false,
+        error: "Invalid face embedding vector received.",
+        status: 400,
+      }
+    }
+
+    const encryptedTemplate = encryptFaceTemplate(
+      normalized,
+      emp.id,
+      FACE_EMBEDDING_VERSION
+    )
+    const nowIso = new Date().toISOString()
+
+    const { error } = await supabase
+      .from("employee_check_in_credentials")
+      .upsert(
+        {
+          employee_id: emp.id,
+          face_consent_given: true,
+          face_consent_at: nowIso,
+          face_consent_revoked_at: null,
+          face_embedding_version: FACE_EMBEDDING_VERSION,
+          face_template_encrypted: encryptedTemplate,
+          face_enrolled_at: nowIso,
+        },
+        { onConflict: "employee_id" }
+      )
+
+    if (error) {
+      return { ok: false, error: error.message, status: 403 }
+    }
+
+    revalidatePath("/attendance")
+    return { ok: true, data: { faceEnrolled: true } }
+  } catch (err) {
+    return toActionError(err)
+  }
+}
+
 export async function recordAttendanceAction(input: {
   employeeId: string
   action: "check-in" | "check-out"
   method: "Face" | "PIN"
   pin?: string
   consentGranted?: boolean
+  challengeId?: string
+  nonce?: string
+  embedding?: number[]
+  liveness?: LivenessTelemetry
 }): Promise<ActionResult<AttendanceRecordItem>> {
   try {
     const { user, supabase } = await requireApiAuth()
@@ -262,26 +482,77 @@ export async function recordAttendanceAction(input: {
 
       const { data: cred } = await supabase
         .from("employee_check_in_credentials")
-        .select("pin_hash")
+        .select("pin_hash, pin_failed_attempts, pin_locked_until")
         .eq("employee_id", employee.id)
-        .maybeSingle<{ pin_hash: string | null }>()
+        .maybeSingle<{
+          pin_hash: string | null
+          pin_failed_attempts: number
+          pin_locked_until: string | null
+        }>()
 
-      const isSelfService = employee.profile_id === user.id
-      if (cred?.pin_hash) {
-        if (!verifyPinHash(trimmedPin, cred.pin_hash)) {
-          return {
-            ok: false,
-            error: `Incorrect PIN for ${employee.full_name}. Check your 4-digit PIN and try again.`,
-            status: 400,
-          }
-        }
-      } else if (isSelfService) {
+      if (!cred?.pin_hash) {
         return {
           ok: false,
           error:
-            "No 4-digit PIN is configured for your profile yet. Set your PIN below before checking in with PIN.",
+            employee.profile_id === user.id
+              ? "No 4-digit PIN is configured for your profile yet. Set your PIN below before checking in with PIN."
+              : `No 4-digit PIN is configured for ${employee.full_name} yet.`,
           status: 400,
         }
+      }
+
+      if (cred.pin_locked_until) {
+        const lockedUntilMs = new Date(cred.pin_locked_until).getTime()
+        const remainingMs = lockedUntilMs - Date.now()
+        if (Number.isFinite(lockedUntilMs) && remainingMs > 0) {
+          const remainingMinutes = Math.max(1, Math.ceil(remainingMs / 60_000))
+          return {
+            ok: false,
+            error: `PIN verification is temporarily locked after repeated failed attempts. Try again in ${remainingMinutes} minute${remainingMinutes === 1 ? "" : "s"} or use webcam verification.`,
+            status: 403,
+          }
+        }
+      }
+
+      if (!verifyPinHash(trimmedPin, cred.pin_hash)) {
+        const nextAttempts = (cred.pin_failed_attempts ?? 0) + 1
+        const shouldLock = nextAttempts >= MAX_PIN_FAILED_ATTEMPTS
+        const lockedUntilIso = shouldLock
+          ? new Date(Date.now() + PIN_LOCKOUT_MINUTES * 60_000).toISOString()
+          : null
+
+        await supabase
+          .from("employee_check_in_credentials")
+          .update({
+            pin_failed_attempts: nextAttempts,
+            pin_locked_until: lockedUntilIso,
+          })
+          .eq("employee_id", employee.id)
+
+        if (shouldLock) {
+          return {
+            ok: false,
+            error: `Too many failed PIN attempts. PIN verification is locked for ${PIN_LOCKOUT_MINUTES} minutes.`,
+            status: 403,
+          }
+        }
+
+        const remaining = MAX_PIN_FAILED_ATTEMPTS - nextAttempts
+        return {
+          ok: false,
+          error: `Incorrect PIN for ${employee.full_name}. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining before temporary lockout.`,
+          status: 400,
+        }
+      }
+
+      if ((cred.pin_failed_attempts ?? 0) > 0 || cred.pin_locked_until) {
+        await supabase
+          .from("employee_check_in_credentials")
+          .update({
+            pin_failed_attempts: 0,
+            pin_locked_until: null,
+          })
+          .eq("employee_id", employee.id)
       }
     } else if (input.method === "Face") {
       if (!input.consentGranted) {
@@ -293,16 +564,151 @@ export async function recordAttendanceAction(input: {
         }
       }
 
-      if (employee.profile_id === user.id || user.role === "Admin") {
-        await supabase.from("employee_check_in_credentials").upsert(
-          {
-            employee_id: employee.id,
-            face_consent_given: true,
-            face_consent_at: new Date().toISOString(),
-            face_consent_revoked_at: null,
-          },
-          { onConflict: "employee_id" }
+      if (!input.challengeId || !input.nonce) {
+        return {
+          ok: false,
+          error:
+            "A valid liveness challenge is required for webcam verification.",
+          status: 400,
+        }
+      }
+
+      const probeEmbedding = validateEmbeddingVector(input.embedding)
+      if (!probeEmbedding) {
+        return {
+          ok: false,
+          error:
+            "Valid biometric face descriptor is required. Ensure your face is clearly visible or switch to PIN.",
+          status: 400,
+        }
+      }
+
+      const { data: challenge } = await supabase
+        .from("face_verification_challenges")
+        .select("id, employee_id, issued_by, nonce, challenge_type, expires_at, used_at")
+        .eq("id", input.challengeId)
+        .maybeSingle<{
+          id: string
+          employee_id: string
+          issued_by: string
+          nonce: string
+          challenge_type: FaceChallengeType
+          expires_at: string
+          used_at: string | null
+        }>()
+
+      if (
+        !challenge ||
+        challenge.employee_id !== employee.id ||
+        challenge.issued_by !== user.id ||
+        challenge.used_at !== null
+      ) {
+        return {
+          ok: false,
+          error: "Liveness challenge is invalid or has already been used.",
+          status: 400,
+        }
+      }
+
+      const nonceMatches =
+        challenge.nonce.length === input.nonce.length &&
+        crypto.timingSafeEqual(
+          Buffer.from(challenge.nonce, "utf8"),
+          Buffer.from(input.nonce, "utf8")
         )
+      if (!nonceMatches) {
+        return {
+          ok: false,
+          error: "Liveness challenge verification failed.",
+          status: 400,
+        }
+      }
+
+      if (new Date(challenge.expires_at).getTime() <= Date.now()) {
+        return {
+          ok: false,
+          error: "Liveness challenge expired. Start a new webcam check or use PIN.",
+          status: 400,
+        }
+      }
+
+      // Consume challenge atomically so it cannot be replayed
+      const { data: consumed, error: consumeErr } = await supabase
+        .from("face_verification_challenges")
+        .update({ used_at: new Date().toISOString() })
+        .eq("id", challenge.id)
+        .is("used_at", null)
+        .select("id")
+        .maybeSingle<{ id: string }>()
+
+      if (consumeErr || !consumed) {
+        return {
+          ok: false,
+          error: "Liveness challenge could not be consumed. Please retry.",
+          status: 400,
+        }
+      }
+
+      const livenessCheck = validateLivenessTelemetry(
+        input.liveness,
+        challenge.challenge_type
+      )
+      if (!livenessCheck.ok) {
+        return { ok: false, error: livenessCheck.reason, status: 400 }
+      }
+
+      const { data: cred } = await supabase
+        .from("employee_check_in_credentials")
+        .select(
+          "face_consent_given, face_embedding_version, face_template_encrypted"
+        )
+        .eq("employee_id", employee.id)
+        .maybeSingle<{
+          face_consent_given: boolean
+          face_embedding_version: string | null
+          face_template_encrypted: string | null
+        }>()
+
+      if (!cred?.face_consent_given || !cred.face_template_encrypted) {
+        return {
+          ok: false,
+          error:
+            "No enrolled face template found for this employee. Enroll your face first or use PIN fallback.",
+          status: 400,
+        }
+      }
+
+      if (cred.face_embedding_version !== FACE_EMBEDDING_VERSION) {
+        return {
+          ok: false,
+          error:
+            "Enrolled face template version is outdated. Please re-enroll your face or use PIN fallback.",
+          status: 400,
+        }
+      }
+
+      const storedEmbedding = decryptFaceTemplate(
+        cred.face_template_encrypted,
+        employee.id,
+        cred.face_embedding_version
+      )
+      if (!storedEmbedding) {
+        return {
+          ok: false,
+          error:
+            "Stored face template could not be verified. Re-enroll your face or use PIN fallback.",
+          status: 400,
+        }
+      }
+
+      const similarity = cosineSimilarity(probeEmbedding, storedEmbedding)
+      if (similarity < FACE_SIMILARITY_THRESHOLD) {
+        return {
+          ok: false,
+          error:
+            "Face verification did not match the enrolled profile. Improve lighting, look directly at the camera, or use PIN fallback.",
+          status: 401,
+        }
       }
     }
 
