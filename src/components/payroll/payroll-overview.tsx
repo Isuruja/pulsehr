@@ -4,6 +4,7 @@ import {
   Banknote,
   CalendarDays,
   CircleDollarSign,
+  Lock,
   MinusCircle,
   TrendingUp,
 } from "lucide-react"
@@ -25,26 +26,27 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Status } from "@/components/ui/status"
-import {
-  formatLkr,
-  formatLkrCompact,
-  type PayrollRunStatus,
-  type PayrollRunSummary,
-} from "@/lib/mock-payroll"
+import { formatLkr, formatLkrCompact } from "@/lib/payroll/calculations"
+import type { PayrollRunStatus, PayrollRunSummary } from "@/lib/payroll/types"
 
 function runStatusTone(status: PayrollRunStatus) {
-  if (status === "Paid") return "positive"
-  if (status === "Approved") return "positive"
+  if (status === "Paid" || status === "Approved") return "positive"
   return "neutral"
 }
 
 interface PayrollOverviewProps {
   activeRun: PayrollRunSummary
   runs: PayrollRunSummary[]
+  currency: string
 }
 
-export function PayrollOverview({ activeRun, runs }: PayrollOverviewProps) {
+export function PayrollOverview({
+  activeRun,
+  runs,
+  currency,
+}: PayrollOverviewProps) {
   const chartData = [...runs]
+    .slice(0, 6)
     .reverse()
     .map((run) => ({
       month: run.shortMonth,
@@ -52,11 +54,14 @@ export function PayrollOverview({ activeRun, runs }: PayrollOverviewProps) {
       net: run.totalNet,
     }))
 
+  const isFinalized =
+    activeRun.status === "Approved" || activeRun.status === "Paid"
+
   const kpis = [
     {
       id: "net-payroll",
       label: "Total Net Payroll",
-      value: formatLkr(activeRun.totalNet),
+      value: formatLkr(activeRun.totalNet, currency),
       detail: `${activeRun.headcount} employees · Pay date ${activeRun.payDate}`,
       tone: "positive" as const,
       icon: Banknote,
@@ -64,24 +69,28 @@ export function PayrollOverview({ activeRun, runs }: PayrollOverviewProps) {
     {
       id: "gross-payroll",
       label: "Gross Payroll",
-      value: formatLkr(activeRun.totalGross),
-      detail: `Basic ${formatLkrCompact(activeRun.totalBasic)}`,
+      value: formatLkr(activeRun.totalGross, currency),
+      detail: `Basic ${formatLkrCompact(activeRun.totalBasic, currency)}${
+        activeRun.totalOvertime > 0
+          ? ` · OT ${formatLkrCompact(activeRun.totalOvertime, currency)}`
+          : ""
+      }`,
       tone: "neutral" as const,
       icon: CircleDollarSign,
     },
     {
       id: "allowances-adjustments",
       label: "Allowances & Attendance Adj.",
-      value: formatLkr(activeRun.totalAllowances),
-      detail: `Attendance adj. ${formatLkr(activeRun.totalAttendanceAdjustments)}`,
+      value: formatLkr(activeRun.totalAllowances, currency),
+      detail: `Attendance adj. ${formatLkr(activeRun.totalAttendanceAdjustments, currency)}`,
       tone: "neutral" as const,
       icon: TrendingUp,
     },
     {
       id: "deductions",
       label: "Total Deductions",
-      value: formatLkr(activeRun.totalDeductions),
-      detail: "EPF (8%), APIT & welfare",
+      value: formatLkr(activeRun.totalDeductions, currency),
+      detail: "EPF & fixed deductions",
       tone: "neutral" as const,
       icon: MinusCircle,
     },
@@ -133,8 +142,7 @@ export function PayrollOverview({ activeRun, runs }: PayrollOverviewProps) {
               Monthly payroll trend
             </CardTitle>
             <CardDescription>
-              Gross vs. net payroll disbursements over the last 6 months (mock
-              figures)
+              Gross vs. net payroll disbursements across recent runs
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -177,7 +185,7 @@ export function PayrollOverview({ activeRun, runs }: PayrollOverviewProps) {
                   />
                   <Tooltip
                     cursor={{ fill: "#F4F7FB" }}
-                    formatter={(value) => formatLkr(Number(value ?? 0))}
+                    formatter={(value) => formatLkr(Number(value ?? 0), currency)}
                     contentStyle={{
                       backgroundColor: "#FFFFFF",
                       borderColor: "#E2E8F0",
@@ -247,12 +255,23 @@ export function PayrollOverview({ activeRun, runs }: PayrollOverviewProps) {
             <div className="flex items-center justify-between border-b border-line pb-2">
               <span className="text-muted-foreground">Basic salary pool</span>
               <span className="font-medium text-navy-900">
-                {formatLkr(activeRun.totalBasic)}
+                {formatLkr(activeRun.totalBasic, currency)}
               </span>
             </div>
-            <div className="rounded-lg border border-line bg-canvas p-3 text-xs text-muted-foreground">
-              {activeRun.notes}
-            </div>
+            {isFinalized ? (
+              <div className="flex items-center gap-2 rounded-lg border border-emerald/30 bg-accent/50 px-3 py-2 text-xs text-navy-900">
+                <Lock className="size-3.5 shrink-0 text-emerald" aria-hidden />
+                <span>
+                  Finalized ({activeRun.status}). Protected from silent edits or
+                  recalculation.
+                </span>
+              </div>
+            ) : null}
+            {activeRun.notes ? (
+              <div className="rounded-lg border border-line bg-canvas p-3 text-xs text-muted-foreground">
+                {activeRun.notes}
+              </div>
+            ) : null}
           </CardContent>
         </Card>
       </div>
