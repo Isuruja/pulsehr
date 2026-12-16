@@ -6,7 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { kpiMetrics } from "@/lib/mock-dashboard"
+import type { DashboardKpiMetric } from "@/lib/reports/types"
 import { cn } from "cn"
 
 const iconMap = {
@@ -16,10 +16,10 @@ const iconMap = {
   "late-arrivals": Clock,
 } as const
 
-function KpiCards() {
+function KpiCards({ metrics }: { metrics: DashboardKpiMetric[] }) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      {kpiMetrics.map((metric) => {
+      {metrics.map((metric) => {
         const Icon = iconMap[metric.id]
         const isPositive = metric.tone === "positive"
         return (

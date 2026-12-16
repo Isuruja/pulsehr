@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useTransition } from "react"
 import {
   Banknote,
   CalendarCheck,
@@ -9,10 +9,12 @@ import {
   Download,
   FileSpreadsheet,
   History,
+  Loader2,
   Search,
   Users,
 } from "lucide-react"
 import { cn } from "cn"
+import { loadReportsRangeAction } from "@/app/actions/report-management"
 import { PageHeader, SectionLabel } from "@/components/shell/page-header"
 import { Button } from "@/components/ui/button"
 import {
@@ -36,43 +38,19 @@ import {
 } from "@/components/ui/table"
 import { ReportCategoryChart } from "@/components/reports/report-charts"
 import { ExportReportDialog } from "@/components/reports/export-report-dialog"
-import { departments, type Department } from "@/lib/mock-employees"
 import { formatLkr, formatLkrCompact } from "@/lib/mock-payroll"
-import {
-  attendanceReportRows,
-  buildReportCsv,
-  employeeReportRows,
-  initialExportHistory,
-  leaveReportRows,
-  monthlyStatistics,
-  payrollReportRows,
-  type DatePreset,
-  type ExportFormat,
-  type ExportHistoryItem,
-  type ReportCategory,
-} from "@/lib/mock-reports"
+import { buildReportCsv, isValidMonthKey } from "@/lib/reports/aggregations"
+import type {
+  DatePreset,
+  ExportFormat,
+  ExportHistoryItem,
+  MonthlyStatRecord,
+  ReportCategory,
+  ReportsDatePresetOption,
+  ReportsWorkspaceData,
+} from "@/lib/reports/types"
 
 type ActiveTab = ReportCategory | "exports"
-
-const datePresets: { id: Exclude<DatePreset, "custom">; label: string; from: string; to: string }[] = [
-  { id: "6m", label: "Last 6 Months", from: "2026-07", to: "2026-12" },
-  { id: "q4", label: "Q4 2026", from: "2026-10", to: "2026-12" },
-  { id: "2026-12", label: "Dec 2026", from: "2026-12", to: "2026-12" },
-  { id: "2026-11", label: "Nov 2026", from: "2026-11", to: "2026-11" },
-  { id: "2026-10", label: "Oct 2026", from: "2026-10", to: "2026-10" },
-]
-
-const categoryTabs: {
-  id: ActiveTab
-  label: string
-  icon: React.ComponentType<{ className?: string }>
-}[] = [
-  { id: "attendance", label: "Attendance", icon: CalendarCheck },
-  { id: "employees", label: "Employees", icon: Users },
-  { id: "leave", label: "Leave", icon: CalendarOff },
-  { id: "payroll", label: "Payroll", icon: Banknote },
-  { id: "exports", label: "Export History", icon: History },
-]
 
 function triggerCsvDownload(fileName: string, csvContent: string) {
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
@@ -86,44 +64,116 @@ function triggerCsvDownload(fileName: string, csvContent: string) {
   URL.revokeObjectURL(url)
 }
 
-export function ReportsWorkspace() {
+function formatColomboTimestamp(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Colombo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(now)
+}
+
+export function ReportsWorkspace({
+  initialData,
+}: {
+  initialData: ReportsWorkspaceData
+}) {
+  const [data, setData] = useState<ReportsWorkspaceData>(initialData)
   const [activeTab, setActiveTab] = useState<ActiveTab>("attendance")
   const [datePreset, setDatePreset] = useState<DatePreset>("6m")
-  const [fromMonth, setFromMonth] = useState("2026-07")
-  const [toMonth, setToMonth] = useState("2026-12")
-  const [departmentFilter, setDepartmentFilter] = useState<Department | "All">("All")
+  const [fromMonth, setFromMonth] = useState(initialData.loadedFromMonth)
+  const [toMonth, setToMonth] = useState(initialData.loadedToMonth)
+  const [departmentFilter, setDepartmentFilter] = useState<string>("All")
   const [searchQuery, setSearchQuery] = useState("")
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
-  const [exportHistory, setExportHistory] =
-    useState<ExportHistoryItem[]>(initialExportHistory)
+  const [exportHistory, setExportHistory] = useState<ExportHistoryItem[]>(
+    initialData.exportHistory
+  )
   const [exportNotice, setExportNotice] = useState<string | null>(null)
+  const [rangeError, setRangeError] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
 
-  const handlePresetSelect = (preset: (typeof datePresets)[number]) => {
+  const categoryTabs = useMemo(() => {
+    const tabs: {
+      id: ActiveTab
+      label: string
+      icon: React.ComponentType<{ className?: string }>
+    }[] = [
+      { id: "attendance", label: "Attendance", icon: CalendarCheck },
+      { id: "employees", label: "Employees", icon: Users },
+      { id: "leave", label: "Leave", icon: CalendarOff },
+    ]
+    if (data.capabilities.canViewPayroll) {
+      tabs.push({ id: "payroll", label: "Payroll", icon: Banknote })
+    }
+    tabs.push({ id: "exports", label: "Export History", icon: History })
+    return tabs
+  }, [data.capabilities.canViewPayroll])
+
+  const ensureRangeLoaded = (nextFrom: string, nextTo: string) => {
+    if (!isValidMonthKey(nextFrom) || !isValidMonthKey(nextTo)) return
+    if (
+      nextFrom >= data.loadedFromMonth &&
+      nextTo <= data.loadedToMonth
+    ) {
+      setRangeError(null)
+      return
+    }
+
+    const fetchFrom =
+      nextFrom < data.loadedFromMonth ? nextFrom : data.loadedFromMonth
+    const fetchTo = nextTo > data.loadedToMonth ? nextTo : data.loadedToMonth
+
+    startTransition(async () => {
+      const result = await loadReportsRangeAction({
+        fromMonth: fetchFrom,
+        toMonth: fetchTo,
+      })
+      if (!result.ok) {
+        setRangeError(result.error)
+        return
+      }
+      setRangeError(null)
+      setData(result.data)
+    })
+  }
+
+  const handlePresetSelect = (preset: ReportsDatePresetOption) => {
     setDatePreset(preset.id)
     setFromMonth(preset.from)
     setToMonth(preset.to)
+    ensureRangeLoaded(preset.from, preset.to)
   }
 
   const handleCustomMonthChange = (bound: "from" | "to", value: string) => {
+    if (!isValidMonthKey(value)) return
     setDatePreset("custom")
+    let nextFrom = fromMonth
+    let nextTo = toMonth
     if (bound === "from") {
+      nextFrom = value
       setFromMonth(value)
-      if (value > toMonth) setToMonth(value)
+      if (value > toMonth) {
+        nextTo = value
+        setToMonth(value)
+      }
     } else {
+      nextTo = value
       setToMonth(value)
-      if (value < fromMonth) setFromMonth(value)
+      if (value < fromMonth) {
+        nextFrom = value
+        setFromMonth(value)
+      }
     }
+    ensureRangeLoaded(nextFrom, nextTo)
   }
-
-  const filteredMonthly = useMemo(() => {
-    return monthlyStatistics.filter(
-      (m) => m.monthKey >= fromMonth && m.monthKey <= toMonth
-    )
-  }, [fromMonth, toMonth])
 
   const filteredAttendance = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return attendanceReportRows.filter((row) => {
+    return data.attendanceRows.filter((row) => {
       if (row.monthKey < fromMonth || row.monthKey > toMonth) return false
       if (departmentFilter !== "All" && row.department !== departmentFilter) {
         return false
@@ -135,11 +185,11 @@ export function ReportsWorkspace() {
         row.department.toLowerCase().includes(q)
       )
     })
-  }, [fromMonth, toMonth, departmentFilter, searchQuery])
+  }, [data.attendanceRows, fromMonth, toMonth, departmentFilter, searchQuery])
 
   const filteredEmployees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return employeeReportRows.filter((row) => {
+    return data.employeeRows.filter((row) => {
       if (departmentFilter !== "All" && row.department !== departmentFilter) {
         return false
       }
@@ -151,11 +201,11 @@ export function ReportsWorkspace() {
         row.department.toLowerCase().includes(q)
       )
     })
-  }, [departmentFilter, searchQuery])
+  }, [data.employeeRows, departmentFilter, searchQuery])
 
   const filteredLeave = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return leaveReportRows.filter((row) => {
+    return data.leaveRows.filter((row) => {
       if (row.monthKey < fromMonth || row.monthKey > toMonth) return false
       if (departmentFilter !== "All" && row.department !== departmentFilter) {
         return false
@@ -167,11 +217,11 @@ export function ReportsWorkspace() {
         row.department.toLowerCase().includes(q)
       )
     })
-  }, [fromMonth, toMonth, departmentFilter, searchQuery])
+  }, [data.leaveRows, fromMonth, toMonth, departmentFilter, searchQuery])
 
   const filteredPayroll = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return payrollReportRows.filter((row) => {
+    return data.payrollRows.filter((row) => {
       if (row.monthKey < fromMonth || row.monthKey > toMonth) return false
       if (departmentFilter !== "All" && row.department !== departmentFilter) {
         return false
@@ -183,14 +233,90 @@ export function ReportsWorkspace() {
         row.department.toLowerCase().includes(q)
       )
     })
-  }, [fromMonth, toMonth, departmentFilter, searchQuery])
+  }, [data.payrollRows, fromMonth, toMonth, departmentFilter, searchQuery])
+
+  const filteredMonthly: MonthlyStatRecord[] = useMemo(() => {
+    const base = data.monthlyStatistics.filter(
+      (m) => m.monthKey >= fromMonth && m.monthKey <= toMonth
+    )
+    if (departmentFilter === "All") {
+      return base
+    }
+
+    const deptEmployees = data.employeeRows.filter(
+      (e) => e.department === departmentFilter
+    )
+    const activeDeptCount = deptEmployees.filter(
+      (e) => e.status === "Active"
+    ).length
+    const inactiveDeptCount = deptEmployees.length - activeDeptCount
+
+    return base.map((m) => {
+      const mAtt = data.attendanceRows.filter(
+        (r) => r.monthKey === m.monthKey && r.department === departmentFilter
+      )
+      const present = mAtt.reduce((s, r) => s + r.presentDays, 0)
+      const late = mAtt.reduce((s, r) => s + r.lateDays, 0)
+      const absent = mAtt.reduce((s, r) => s + r.absentDays, 0)
+      const working = mAtt.reduce((s, r) => s + r.workingDays, 0)
+      const attRate =
+        working > 0 ? Math.round((present / working) * 1000) / 10 : 0
+
+      const mLeave = data.leaveRows.filter(
+        (r) => r.monthKey === m.monthKey && r.department === departmentFilter
+      )
+      const leaveDays = mLeave.reduce((s, r) => s + r.totalLeaveDays, 0)
+      const noPay = mLeave.reduce((s, r) => s + r.noPayUsed, 0)
+
+      const mPay = data.payrollRows.filter(
+        (r) => r.monthKey === m.monthKey && r.department === departmentFilter
+      )
+      const gross = mPay.reduce((s, r) => s + r.grossSalary, 0)
+      const net = mPay.reduce((s, r) => s + r.netSalary, 0)
+      const deductions = mPay.reduce((s, r) => s + r.deductions, 0)
+      const allowances = mPay.reduce((s, r) => s + r.allowances, 0)
+
+      return {
+        ...m,
+        attendanceRate: attRate,
+        presentCount: present,
+        lateCount: late,
+        absentCount: absent,
+        totalHeadcount: deptEmployees.length,
+        activeHeadcount: activeDeptCount,
+        inactiveHeadcount: inactiveDeptCount,
+        retentionRate:
+          deptEmployees.length > 0
+            ? Math.round((activeDeptCount / deptEmployees.length) * 1000) / 10
+            : 100,
+        leaveDaysTaken: leaveDays,
+        noPayDays: noPay,
+        totalGrossPayroll: gross,
+        totalNetPayroll: net,
+        totalDeductions: deductions,
+        totalAllowances: allowances,
+      }
+    })
+  }, [
+    data.monthlyStatistics,
+    data.employeeRows,
+    data.attendanceRows,
+    data.leaveRows,
+    data.payrollRows,
+    fromMonth,
+    toMonth,
+    departmentFilter,
+  ])
 
   const summaryKpis = useMemo(() => {
-    const source =
-      filteredMonthly.length > 0 ? filteredMonthly : monthlyStatistics
-    const avgAttendance = (
-      source.reduce((acc, m) => acc + m.attendanceRate, 0) / source.length
-    ).toFixed(1)
+    const source = filteredMonthly
+    const count = source.length
+    const avgAttendance =
+      count > 0
+        ? (
+            source.reduce((acc, m) => acc + m.attendanceRate, 0) / count
+          ).toFixed(1)
+        : "0.0"
     const latest = source[source.length - 1]
     const totalHolidays = source.reduce(
       (acc, m) => acc + m.holidayDaysExcluded,
@@ -204,7 +330,7 @@ export function ReportsWorkspace() {
     const totalNet = source.reduce((acc, m) => acc + m.totalNetPayroll, 0)
     const totalGross = source.reduce((acc, m) => acc + m.totalGrossPayroll, 0)
 
-    return [
+    const items = [
       {
         id: "attendance",
         label: "Avg Attendance Rate",
@@ -216,8 +342,8 @@ export function ReportsWorkspace() {
       {
         id: "employees",
         label: "Active Workforce",
-        value: `${latest.activeHeadcount}`,
-        detail: `${latest.inactiveHeadcount} deactivated · ${latest.retentionRate}% retention`,
+        value: `${latest?.activeHeadcount ?? 0}`,
+        detail: `${latest?.inactiveHeadcount ?? 0} deactivated · ${latest?.retentionRate ?? 100}% retention`,
         tone: "neutral" as const,
         icon: Users,
       },
@@ -229,16 +355,21 @@ export function ReportsWorkspace() {
         tone: "neutral" as const,
         icon: CalendarOff,
       },
-      {
+    ]
+
+    if (data.capabilities.canViewPayroll) {
+      items.push({
         id: "payroll",
         label: "Net Payroll Total",
         value: formatLkrCompact(totalNet),
         detail: `Gross ${formatLkrCompact(totalGross)}`,
         tone: "positive" as const,
         icon: Banknote,
-      },
-    ]
-  }, [filteredMonthly])
+      })
+    }
+
+    return items
+  }, [filteredMonthly, data.capabilities.canViewPayroll])
 
   const handleExport = ({
     category,
@@ -246,45 +377,58 @@ export function ReportsWorkspace() {
     fromMonth: expFrom,
     toMonth: expTo,
     department,
+    includeDeactivated,
+    includeHolidayNotes,
   }: {
     category: ReportCategory | "all"
     format: ExportFormat
     fromMonth: string
     toMonth: string
-    department: Department | "All"
+    department: string
     includeDeactivated: boolean
     includeHolidayNotes: boolean
   }) => {
-    const scopedMonthly = monthlyStatistics.filter(
+    const safeCategory =
+      !data.capabilities.canViewPayroll && category === "payroll"
+        ? "attendance"
+        : category
+
+    const scopedMonthly = filteredMonthly.filter(
       (m) => m.monthKey >= expFrom && m.monthKey <= expTo
     )
-    const filterDept = <T extends { department: Department }>(rows: T[]) =>
+    const filterDept = <T extends { department: string }>(rows: T[]) =>
       department === "All"
         ? rows
         : rows.filter((r) => r.department === department)
 
-    const { csv, rowCount } = buildReportCsv(category, {
-      attendance: filterDept(
-        attendanceReportRows.filter(
-          (r) => r.monthKey >= expFrom && r.monthKey <= expTo
-        )
-      ),
-      employees: filterDept(employeeReportRows),
-      leave: filterDept(
-        leaveReportRows.filter(
-          (r) => r.monthKey >= expFrom && r.monthKey <= expTo
-        )
-      ),
-      payroll: filterDept(
-        payrollReportRows.filter(
-          (r) => r.monthKey >= expFrom && r.monthKey <= expTo
-        )
-      ),
-      monthly: scopedMonthly,
-    })
+    const { csv, rowCount } = buildReportCsv(
+      safeCategory,
+      {
+        attendance: filterDept(
+          data.attendanceRows.filter(
+            (r) => r.monthKey >= expFrom && r.monthKey <= expTo
+          )
+        ),
+        employees: filterDept(data.employeeRows),
+        leave: filterDept(
+          data.leaveRows.filter(
+            (r) => r.monthKey >= expFrom && r.monthKey <= expTo
+          )
+        ),
+        payroll: data.capabilities.canViewPayroll
+          ? filterDept(
+              data.payrollRows.filter(
+                (r) => r.monthKey >= expFrom && r.monthKey <= expTo
+              )
+            )
+          : [],
+        monthly: scopedMonthly,
+      },
+      { includeDeactivated, includeHolidayNotes }
+    )
 
     const ext = format.toLowerCase()
-    const fileName = `pulsehr-${category}-report-${expFrom}-to-${expTo}.${ext}`
+    const fileName = `pulsehr-${safeCategory}-report-${expFrom}-to-${expTo}.${ext}`
 
     if (format === "CSV") {
       triggerCsvDownload(fileName, csv)
@@ -293,13 +437,13 @@ export function ReportsWorkspace() {
     const newItem: ExportHistoryItem = {
       id: `exp-${Date.now()}`,
       fileName,
-      category,
+      category: safeCategory,
       format,
       dateRangeLabel: expFrom === expTo ? expFrom : `${expFrom} to ${expTo}`,
       departmentScope:
         department === "All" ? "All Departments" : department,
-      generatedAt: "2026-12-06 23:30",
-      generatedBy: "Amaya Karunaratne",
+      generatedAt: formatColomboTimestamp(),
+      generatedBy: data.actorName,
       rowCount,
       status: "Completed",
     }
@@ -325,13 +469,17 @@ export function ReportsWorkspace() {
   }
 
   const activeReportCategory: ReportCategory =
-    activeTab === "exports" ? "attendance" : activeTab
+    activeTab === "exports"
+      ? "attendance"
+      : activeTab === "payroll" && !data.capabilities.canViewPayroll
+        ? "attendance"
+        : activeTab
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
       <PageHeader
         title="Reports & Analytics"
-        description="Attendance, employee, leave, and payroll reports with monthly statistics, Sri Lankan holiday exclusions, and exportable summaries."
+        description={`Attendance, employee, leave, and payroll reports with Sri Lankan holiday exclusions · ${data.scopeLabel}`}
         action={
           <Button type="button" onClick={() => setExportDialogOpen(true)}>
             <Download className="size-4" aria-hidden />
@@ -339,6 +487,12 @@ export function ReportsWorkspace() {
           </Button>
         }
       />
+
+      {data.error || rangeError ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {data.error ?? rangeError}
+        </div>
+      ) : null}
 
       {exportNotice ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald/30 bg-emerald/10 px-4 py-3 text-sm text-navy-900">
@@ -361,7 +515,7 @@ export function ReportsWorkspace() {
         <CardContent className="flex flex-col gap-4 pt-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              {datePresets.map((preset) => (
+              {data.datePresets.map((preset) => (
                 <Button
                   key={preset.id}
                   type="button"
@@ -373,7 +527,10 @@ export function ReportsWorkspace() {
                 </Button>
               ))}
             </div>
-            <span className="text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              {isPending ? (
+                <Loader2 className="size-3.5 animate-spin text-emerald" aria-hidden />
+              ) : null}
               Showing {filteredMonthly.length}{" "}
               {filteredMonthly.length === 1 ? "month" : "months"} ({fromMonth} to{" "}
               {toMonth})
@@ -397,13 +554,11 @@ export function ReportsWorkspace() {
 
             <NativeSelect
               value={departmentFilter}
-              onChange={(e) =>
-                setDepartmentFilter(e.target.value as Department | "All")
-              }
+              onChange={(e) => setDepartmentFilter(e.target.value)}
               aria-label="Filter by department"
             >
               <option value="All">All Departments</option>
-              {departments.map((dept) => (
+              {data.departments.map((dept) => (
                 <option key={dept} value={dept}>
                   {dept}
                 </option>
@@ -421,8 +576,7 @@ export function ReportsWorkspace() {
                 id="report-from-month"
                 type="month"
                 value={fromMonth}
-                min="2026-07"
-                max="2026-12"
+                max={data.currentMonthKey}
                 onChange={(e) =>
                   handleCustomMonthChange("from", e.target.value)
                 }
@@ -440,8 +594,7 @@ export function ReportsWorkspace() {
                 id="report-to-month"
                 type="month"
                 value={toMonth}
-                min="2026-07"
-                max="2026-12"
+                max={data.currentMonthKey}
                 onChange={(e) => handleCustomMonthChange("to", e.target.value)}
               />
             </div>
@@ -527,9 +680,8 @@ export function ReportsWorkspace() {
         <div className="space-y-6">
           <ReportCategoryChart
             category={activeReportCategory}
-            monthlyData={
-              filteredMonthly.length > 0 ? filteredMonthly : monthlyStatistics
-            }
+            monthlyData={filteredMonthly}
+            departmentHeadcount={data.departmentHeadcount}
             selectedDepartment={departmentFilter}
           />
 
@@ -1021,30 +1173,41 @@ export function ReportsWorkspace() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {exportHistory.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="font-medium text-navy-900">
-                        {item.fileName}
-                      </TableCell>
-                      <TableCell>{item.format}</TableCell>
-                      <TableCell>{item.dateRangeLabel}</TableCell>
-                      <TableCell>{item.departmentScope}</TableCell>
-                      <TableCell className="text-right">
-                        {item.rowCount}
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm text-navy-900">
-                          {item.generatedAt}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {item.generatedBy}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Status tone="positive">{item.status}</Status>
+                  {exportHistory.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={7}
+                        className="py-8 text-center text-sm text-muted-foreground"
+                      >
+                        No exports generated in this session yet. Click New Export to download a report.
                       </TableCell>
                     </TableRow>
-                  ))}
+                  ) : (
+                    exportHistory.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="font-medium text-navy-900">
+                          {item.fileName}
+                        </TableCell>
+                        <TableCell>{item.format}</TableCell>
+                        <TableCell>{item.dateRangeLabel}</TableCell>
+                        <TableCell>{item.departmentScope}</TableCell>
+                        <TableCell className="text-right">
+                          {item.rowCount}
+                        </TableCell>
+                        <TableCell>
+                          <div className="text-sm text-navy-900">
+                            {item.generatedAt}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {item.generatedBy}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Status tone="positive">{item.status}</Status>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
                 </TableBody>
               </Table>
             </div>
@@ -1052,15 +1215,20 @@ export function ReportsWorkspace() {
         </Card>
       )}
 
-      <ExportReportDialog
-        open={exportDialogOpen}
-        onClose={() => setExportDialogOpen(false)}
-        defaultCategory={activeReportCategory}
-        defaultFromMonth={fromMonth}
-        defaultToMonth={toMonth}
-        defaultDepartment={departmentFilter}
-        onExport={handleExport}
-      />
+      {exportDialogOpen ? (
+        <ExportReportDialog
+          open={exportDialogOpen}
+          onClose={() => setExportDialogOpen(false)}
+          defaultCategory={activeReportCategory}
+          defaultFromMonth={fromMonth}
+          defaultToMonth={toMonth}
+          defaultDepartment={departmentFilter}
+          departments={data.departments}
+          canViewPayroll={data.capabilities.canViewPayroll}
+          maxMonth={data.currentMonthKey}
+          onExport={handleExport}
+        />
+      ) : null}
     </div>
   )
 }

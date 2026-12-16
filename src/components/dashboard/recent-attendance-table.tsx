@@ -22,7 +22,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { recentAttendance, type AttendanceStatus } from "@/lib/mock-dashboard"
+import type { AttendanceStatus } from "@/lib/mock-attendance"
+import type { DashboardAttendanceRecord } from "@/lib/reports/types"
 
 const statusTone: Record<AttendanceStatus, "positive" | "neutral"> = {
   Present: "positive",
@@ -39,11 +40,15 @@ const filters: Array<"All" | AttendanceStatus> = [
   "Absent",
 ]
 
-function RecentAttendanceTable() {
+function RecentAttendanceTable({
+  records,
+}: {
+  records: DashboardAttendanceRecord[]
+}) {
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<"All" | AttendanceStatus>("All")
 
-  const filtered = recentAttendance.filter((row) => {
+  const filtered = records.filter((row) => {
     const matchesStatus =
       statusFilter === "All" || row.status === statusFilter
     const normalized = query.trim().toLowerCase()

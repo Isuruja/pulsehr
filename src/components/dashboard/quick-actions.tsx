@@ -15,41 +15,67 @@ import {
 } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
-import { upcomingHolidays } from "@/lib/mock-dashboard"
+import type { DashboardHolidayItem } from "@/lib/reports/types"
 import { cn } from "cn"
 
-const actions = [
-  {
-    href: "/attendance",
-    label: "Record check-in",
-    description: "Face or PIN verification",
-    icon: CalendarCheck,
-    primary: true,
-  },
-  {
-    href: "/employees",
-    label: "Add employee",
-    description: "Create profile and role",
-    icon: UserPlus,
-    primary: false,
-  },
-  {
-    href: "/leave",
-    label: "Review leave",
-    description: "3 requests pending",
-    icon: CalendarOff,
-    primary: false,
-  },
-  {
-    href: "/reports",
-    label: "Export report",
-    description: "Monthly attendance summary",
-    icon: FileBarChart2,
-    primary: false,
-  },
-] as const
+interface QuickActionsPanelProps {
+  pendingLeaveCount: number
+  upcomingHolidays: DashboardHolidayItem[]
+  canAddEmployee: boolean
+  canRecordCheckIn: boolean
+  canReviewLeave: boolean
+  canExportReport: boolean
+}
 
-function QuickActionsPanel() {
+function QuickActionsPanel({
+  pendingLeaveCount,
+  upcomingHolidays,
+  canAddEmployee,
+  canRecordCheckIn,
+  canReviewLeave,
+  canExportReport,
+}: QuickActionsPanelProps) {
+  const actions = [
+    canRecordCheckIn
+      ? {
+          href: "/attendance",
+          label: "Record check-in",
+          description: "Face or PIN verification",
+          icon: CalendarCheck,
+          primary: true,
+        }
+      : null,
+    canAddEmployee
+      ? {
+          href: "/employees",
+          label: "Add employee",
+          description: "Create profile and role",
+          icon: UserPlus,
+          primary: false,
+        }
+      : null,
+    canReviewLeave
+      ? {
+          href: "/leave",
+          label: "Review leave",
+          description:
+            pendingLeaveCount === 1
+              ? "1 request pending"
+              : `${pendingLeaveCount} requests pending`,
+          icon: CalendarOff,
+          primary: false,
+        }
+      : null,
+    canExportReport
+      ? {
+          href: "/reports",
+          label: "Export report",
+          description: "Monthly attendance summary",
+          icon: FileBarChart2,
+          primary: false,
+        }
+      : null,
+  ].filter((item): item is NonNullable<typeof item> => item !== null)
   return (
     <div className="flex flex-col gap-4">
       <Card>
@@ -104,24 +130,30 @@ function QuickActionsPanel() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <ul className="divide-y divide-line">
-            {upcomingHolidays.map((holiday) => (
-              <li
-                key={holiday.id}
-                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-navy-900">
-                    {holiday.name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{holiday.date}</p>
-                </div>
-                <Badge variant="secondary" className="shrink-0">
-                  {holiday.type}
-                </Badge>
-              </li>
-            ))}
-          </ul>
+          {upcomingHolidays.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No upcoming active holidays scheduled.
+            </p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {upcomingHolidays.map((holiday) => (
+                <li
+                  key={holiday.id}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-navy-900">
+                      {holiday.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{holiday.date}</p>
+                  </div>
+                  <Badge variant="secondary" className="shrink-0">
+                    {holiday.type}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
     </div>

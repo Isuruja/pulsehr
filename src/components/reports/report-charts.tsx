@@ -18,11 +18,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import {
-  departmentHeadcountComparison,
-  type MonthlyStatRecord,
-  type ReportCategory,
-} from "@/lib/mock-reports"
+import type {
+  DepartmentHeadcountPoint,
+  MonthlyStatRecord,
+  ReportCategory,
+} from "@/lib/reports/types"
 import { formatLkrCompact } from "@/lib/mock-payroll"
 
 interface ChartLegendProps {
@@ -56,6 +56,7 @@ const tooltipStyle = {
 interface ReportCategoryChartProps {
   category: ReportCategory
   monthlyData: MonthlyStatRecord[]
+  departmentHeadcount: DepartmentHeadcountPoint[]
   selectedDepartment: string
 }
 
@@ -66,6 +67,7 @@ interface ReportCategoryChartProps {
 export function ReportCategoryChart({
   category,
   monthlyData,
+  departmentHeadcount,
   selectedDepartment,
 }: ReportCategoryChartProps) {
   const scopeNote =
@@ -114,7 +116,7 @@ export function ReportCategoryChart({
                   tick={{ fill: "#5C6B7A", fontSize: 12 }}
                   tickLine={false}
                   axisLine={false}
-                  domain={[88, 100]}
+                  domain={[0, 100]}
                   tickFormatter={(v) => `${v}%`}
                 />
                 <Tooltip
@@ -150,8 +152,8 @@ export function ReportCategoryChart({
   if (category === "employees") {
     const data =
       selectedDepartment === "All"
-        ? departmentHeadcountComparison
-        : departmentHeadcountComparison.filter(
+        ? departmentHeadcount
+        : departmentHeadcount.filter(
             (d) =>
               d.department === selectedDepartment ||
               (selectedDepartment === "People Operations" &&

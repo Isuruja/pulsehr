@@ -7,11 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FormGrid } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect } from "@/components/ui/native-select"
-import { departments, type Department } from "@/lib/mock-employees"
-import {
-  type ExportFormat,
-  type ReportCategory,
-} from "@/lib/mock-reports"
+import type { ExportFormat, ReportCategory } from "@/lib/reports/types"
 
 interface ExportReportDialogProps {
   open: boolean
@@ -19,13 +15,16 @@ interface ExportReportDialogProps {
   defaultCategory: ReportCategory
   defaultFromMonth: string
   defaultToMonth: string
-  defaultDepartment: Department | "All"
+  defaultDepartment: string
+  departments: string[]
+  canViewPayroll: boolean
+  maxMonth: string
   onExport: (params: {
     category: ReportCategory | "all"
     format: ExportFormat
     fromMonth: string
     toMonth: string
-    department: Department | "All"
+    department: string
     includeDeactivated: boolean
     includeHolidayNotes: boolean
   }) => void
@@ -46,19 +45,26 @@ export function ExportReportDialog({
   defaultFromMonth,
   defaultToMonth,
   defaultDepartment,
+  departments,
+  canViewPayroll,
+  maxMonth,
   onExport,
 }: ExportReportDialogProps) {
   const [category, setCategory] = useState<ReportCategory | "all">(
-    defaultCategory
+    !canViewPayroll && defaultCategory === "payroll"
+      ? "attendance"
+      : defaultCategory
   )
   const [format, setFormat] = useState<ExportFormat>("CSV")
   const [fromMonth, setFromMonth] = useState(defaultFromMonth)
   const [toMonth, setToMonth] = useState(defaultToMonth)
-  const [department, setDepartment] = useState<Department | "All">(
-    defaultDepartment
-  )
+  const [department, setDepartment] = useState<string>(defaultDepartment)
   const [includeDeactivated, setIncludeDeactivated] = useState(true)
   const [includeHolidayNotes, setIncludeHolidayNotes] = useState(true)
+
+  const availableCategories = (
+    Object.keys(categoryLabels) as Array<ReportCategory | "all">
+  ).filter((key) => canViewPayroll || key !== "payroll")
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
@@ -96,9 +102,7 @@ export function ExportReportDialog({
                 setCategory(e.target.value as ReportCategory | "all")
               }
             >
-              {(
-                Object.keys(categoryLabels) as Array<ReportCategory | "all">
-              ).map((key) => (
+              {availableCategories.map((key) => (
                 <option key={key} value={key}>
                   {categoryLabels[key]}
                 </option>
@@ -111,8 +115,7 @@ export function ExportReportDialog({
               id="export-from"
               type="month"
               value={fromMonth}
-              min="2026-07"
-              max="2026-12"
+              max={maxMonth}
               onChange={(e) => setFromMonth(e.target.value)}
             />
           </Field>
@@ -122,8 +125,7 @@ export function ExportReportDialog({
               id="export-to"
               type="month"
               value={toMonth}
-              min="2026-07"
-              max="2026-12"
+              max={maxMonth}
               onChange={(e) => setToMonth(e.target.value)}
             />
           </Field>
@@ -132,9 +134,7 @@ export function ExportReportDialog({
             <NativeSelect
               id="export-dept"
               value={department}
-              onChange={(e) =>
-                setDepartment(e.target.value as Department | "All")
-              }
+              onChange={(e) => setDepartment(e.target.value)}
             >
               <option value="All">All Departments</option>
               {departments.map((dept) => (

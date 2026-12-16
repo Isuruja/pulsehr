@@ -19,11 +19,15 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { attendanceChartData } from "@/lib/mock-dashboard"
+import type { DashboardAttendanceChartPoint } from "@/lib/reports/types"
 
-function AttendanceChart() {
+function AttendanceChart({
+  chartData,
+}: {
+  chartData: Record<"week" | "twoWeeks", DashboardAttendanceChartPoint[]>
+}) {
   const [range, setRange] = useState<"week" | "twoWeeks">("week")
-  const data = attendanceChartData[range]
+  const data = chartData[range]
 
   return (
     <Card className="min-w-0">
@@ -84,7 +88,7 @@ function AttendanceChart() {
                 tick={{ fill: "#5C6B7A", fontSize: 12 }}
                 tickLine={false}
                 axisLine={false}
-                domain={[180, 240]}
+                allowDecimals={false}
               />
               <Tooltip
                 cursor={{ fill: "#F4F7FB" }}
